@@ -193,7 +193,13 @@ median() {
     local sorted
     sorted=($(printf '%s\n' "$@" | sort -g))
     local n=${#sorted[@]}
-    echo "${sorted[$((n / 2))]}"
+    if (( n % 2 == 1 )); then
+        echo "${sorted[$((n / 2))]}"
+    else
+        local a="${sorted[$(( n/2 - 1 ))]}"
+        local b="${sorted[$(( n/2 ))]}"
+        echo "scale=6; ($a + $b) / 2" | bc
+    fi
 }
 
 is_na() {
@@ -336,8 +342,12 @@ run_codec_benchmark() {
     echo "$ratio|$comp_speed|$decomp_speed"
 }
 
+TRACE_INDEX=0
 for trace_file in "${TRACE_FILES[@]}"; do
-    trace_name=$(basename "$trace_file" | sed 's/\.champsimtrace\.xz//' | sed 's/\.champsimtrace\.gz//' | sed 's/\.champsimtrace//' | sed 's/\.trace\.\(xz\|gz\)//' | sed 's/\.trace//')
+    # Use index prefix + basename for unique trace names (handles duplicate basenames)
+    trace_basename=$(basename "$trace_file" | sed 's/\.champsimtrace\.xz//' | sed 's/\.champsimtrace\.gz//' | sed 's/\.champsimtrace//' | sed 's/\.trace\.\(xz\|gz\)//' | sed 's/\.trace//')
+    trace_name="${TRACE_INDEX}_${trace_basename}"
+    TRACE_INDEX=$((TRACE_INDEX + 1))
     echo "" >&2
     echo "=== Benchmarking: $trace_name ===" >&2
 
