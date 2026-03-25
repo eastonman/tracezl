@@ -23,6 +23,7 @@ add_executable(tracezl
     src/main.cpp
     src/common.cpp
     src/frame_reader.cpp
+    src/gshare_predictor.cpp
     src/train.cpp
     src/compress.cpp
     src/decompress.cpp
@@ -50,6 +51,7 @@ install(TARGETS tracezl DESTINATION bin)
 add_library(tracezl_lib STATIC
     src/common.cpp
     src/frame_reader.cpp
+    src/gshare_predictor.cpp
     src/train.cpp
     src/compress.cpp
     src/decompress.cpp
@@ -72,3 +74,13 @@ enable_testing()
 add_executable(test_frame_reader test/test_frame_reader.cpp)
 target_link_libraries(test_frame_reader PRIVATE tracezl_lib)
 add_test(NAME frame_reader COMMAND test_frame_reader)
+
+# Test: gshare predictor unit test
+add_executable(test_gshare_predictor test/test_gshare_predictor.cpp)
+target_link_libraries(test_gshare_predictor PRIVATE tracezl_lib)
+add_test(NAME gshare_predictor COMMAND test_gshare_predictor)
+
+# Test: custom codec prototype (feasibility gate)
+add_executable(test_custom_codec_prototype test/test_custom_codec_prototype.cpp)
+target_link_libraries(test_custom_codec_prototype PRIVATE tracezl_lib)
+add_test(NAME custom_codec_prototype COMMAND test_custom_codec_prototype)
