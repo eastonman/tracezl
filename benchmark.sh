@@ -305,9 +305,14 @@ run_codec_benchmark() {
         echo "      compress run $r: ${t}s (${spd} MB/s)" >&2
     done
 
-    # Warmup decompress
+    # Warmup decompress + round-trip verification
     echo "      warmup decompress..." >&2
     eval "$decompress_cmd" > /dev/null 2>&1 || { echo "      Error: $label decompress failed" >&2; return 1; }
+    if ! cmp -s "$raw_file" "$codec_decomp"; then
+        echo "      Error: $label round-trip mismatch (decompressed != original)" >&2
+        return 1
+    fi
+    echo "      round-trip verified" >&2
 
     # Timed decompress runs
     for (( r=1; r<=RUNS; r++ )); do

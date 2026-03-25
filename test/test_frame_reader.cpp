@@ -11,18 +11,20 @@
 #include "openzl/cpp/Compressor.hpp"
 #include "openzl/zl_compress.h"
 
-// Helper: create a minimal trace buffer of N instructions filled with test patterns
+// Helper: create a minimal trace buffer of N instructions filled with test patterns.
+// Uses vector<trace_instr_format_t> to guarantee proper alignment for uint64_t fields.
 static std::vector<char> makeTraceBuffer(size_t numInstrs) {
-    std::vector<char> buf(numInstrs * kTraceRecordSize, 0);
-    auto* instrs = reinterpret_cast<trace_instr_format_t*>(buf.data());
+    std::vector<trace_instr_format_t> instrs(numInstrs);
     for (size_t i = 0; i < numInstrs; ++i) {
+        instrs[i] = {};
         instrs[i].ip = 0x400000 + i * 4;
         instrs[i].is_branch = (i % 5 == 0) ? 1 : 0;
         instrs[i].branch_taken = (i % 10 == 0) ? 1 : 0;
         instrs[i].destination_registers[0] = static_cast<uint8_t>(i % 16);
         instrs[i].source_registers[0] = static_cast<uint8_t>((i + 1) % 16);
     }
-    return buf;
+    const char* raw = reinterpret_cast<const char*>(instrs.data());
+    return std::vector<char>(raw, raw + numInstrs * kTraceRecordSize);
 }
 
 // Helper: compress a trace buffer into a single OpenZL frame
