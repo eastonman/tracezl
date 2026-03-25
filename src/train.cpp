@@ -4,6 +4,7 @@
 #include <iostream>
 #include <stdexcept>
 
+#include "champsim_trace.h"
 #include "common.h"
 #include "compressor.h"
 #include "config_io.h"
@@ -13,6 +14,19 @@ void train_compressor(const std::string& trace_path, const std::string& config_p
                       size_t num_threads) {
     std::cout << "Training compressor on " << trace_path << " with " << num_threads << " threads..."
               << std::endl;
+
+    // Validate trace file has whole records before training
+    std::ifstream sizeCheck = tracezl::openInputFile(trace_path, "trace file");
+    size_t traceSize = sizeCheck.tellg();
+    sizeCheck.close();
+    if (traceSize == 0) {
+        throw std::runtime_error("Trace file is empty, no training data available");
+    }
+    if (traceSize % kTraceRecordSize != 0) {
+        throw std::runtime_error("Trace file size (" + std::to_string(traceSize) +
+                                 " bytes) is not a multiple of the record size (" +
+                                 std::to_string(kTraceRecordSize) + " bytes). File may be corrupt.");
+    }
 
     openzl::tools::io::InputSetBuilder builder(true);
     builder.add_path(trace_path);
