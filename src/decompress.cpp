@@ -80,6 +80,11 @@ void decompress_trace(const std::string& compressed_path, const std::string& out
                 "was used for compression.");
         }
         compFileSize -= tracezl::kCompressedPrefixSize;
+        if (compFileSize == 0) {
+            throw std::runtime_error(
+                "Compressed file contains only a config fingerprint prefix with no frame data. "
+                "The file may be truncated or corrupt.");
+        }
     }
 
     std::ofstream outFile = tracezl::openOutputFile(output_path, "output file");

@@ -111,13 +111,13 @@ void GshareSplitDecoder::decode(openzl::DecoderState& state) const {
     const size_t numInstrs = inputs[TAG_IP].numElts();
     const size_t outputSize = numInstrs * kTraceRecordSize;
 
-    // Validate all field streams have enough data before accessing them.
-    // A corrupted frame could decode substreams with mismatched lengths.
+    // Validate all field streams have exact element counts before accessing them.
+    // Both short and overlong substreams indicate corruption or config mismatch.
     for (size_t t = 0; t < kNumFieldTags; ++t) {
         size_t eltsPerInstr = kFieldSchemas[t].byte_width / kFieldSchemas[t].element_width;
         size_t expectedElts = numInstrs * eltsPerInstr;
         size_t actualElts = inputs[t].numElts();
-        if (actualElts < expectedElts) {
+        if (actualElts != expectedElts) {
             throw std::runtime_error(
                 "Corrupted frame: field stream " + std::to_string(t) + " has " +
                 std::to_string(actualElts) + " elements, expected " +
