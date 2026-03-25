@@ -93,10 +93,30 @@ void registerGshareDecoder(openzl::DCtx& dctx, const GshareConfig& config) {
         std::make_shared<GshareSplitDecoder>(config));
 }
 
+// Register the legacy function graph so old serialized configs (pre-wrapper,
+// trained against "ChampSimTraceParser") can still deserialize.
+static void registerLegacyGraph(openzl::Compressor& compressor) {
+    auto existing = compressor.getGraph("ChampSimTraceParser");
+    if (!existing) {
+        ZL_Type inputTypeMask = ZL_Type_serial;
+        ZL_FunctionGraphDesc desc = {.name = "ChampSimTraceParser",
+                                     .graph_f = traceDispatchFn,
+                                     .inputTypeMasks = &inputTypeMask,
+                                     .nbInputs = 1,
+                                     .customGraphs = NULL,
+                                     .nbCustomGraphs = 0,
+                                     .localParams = {}};
+        compressor.registerFunctionGraph(desc);
+    }
+}
+
 std::unique_ptr<openzl::Compressor> createCompressorFromSerialized(
     openzl::poly::string_view serialized, const GshareConfig& config) {
     auto compressor = std::make_unique<openzl::Compressor>();
+    // Register both new and legacy graphs so deserialization succeeds
+    // regardless of which graph the config was trained against.
     registerGshareSplitEncoder(*compressor, config);
+    registerLegacyGraph(*compressor);
     compressor->deserialize(serialized);
     return compressor;
 }

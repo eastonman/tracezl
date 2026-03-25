@@ -128,7 +128,15 @@ void decompress_trace(const std::string& compressed_path, const std::string& out
         futures.push_back(pool.run([frame = std::move(frameData), gshareCfg]() -> std::string {
             openzl::DCtx dctx;
             tracezl::registerGshareDecoder(dctx, gshareCfg);
-            return dctx.decompressSerial(std::string_view(frame.data(), frame.size()));
+            auto result = dctx.decompressSerial(std::string_view(frame.data(), frame.size()));
+            if (result.size() % kTraceRecordSize != 0) {
+                throw std::runtime_error(
+                    "Decompressed frame size (" + std::to_string(result.size()) +
+                    " bytes) is not a multiple of the trace record size (" +
+                    std::to_string(kTraceRecordSize) +
+                    " bytes). This may indicate a mismatched config file.");
+            }
+            return result;
         }));
 
         bufferPos += cSize;

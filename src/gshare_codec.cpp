@@ -53,16 +53,30 @@ void GshareSplitEncoder::encode(openzl::EncoderState& state) const {
             static_cast<int>(t), totalElts, kFieldSchemas[t].element_width));
     }
 
-    for (size_t i = 0; i < numInstrs; ++i) {
-        const auto* record = reinterpret_cast<const trace_instr_format_t*>(
-            rawBytes + i * kTraceRecordSize);
+    // Field byte offsets within the 64-byte record (must match struct layout order).
+    // Precompute once to avoid recalculating per-instruction.
+    size_t fieldOffsets[kNumFieldTags];
+    fieldOffsets[0] = 0;
+    for (size_t t = 1; t < kNumFieldTags; ++t) {
+        fieldOffsets[t] = fieldOffsets[t - 1] + kFieldSchemas[t - 1].byte_width;
+    }
 
-        uint8_t branchTakenValue = record->branch_taken;
-        if (config_.enabled && record->is_branch) {
-            branchTakenValue = predictor.transformBranch(record->ip, record->branch_taken);
+    for (size_t i = 0; i < numInstrs; ++i) {
+        const uint8_t* recordBase = rawBytes + i * kTraceRecordSize;
+
+        // Read fields via memcpy to avoid unaligned access UB
+        uint64_t ip;
+        uint8_t isBranch;
+        uint8_t branchTaken;
+        std::memcpy(&ip, recordBase + fieldOffsets[TAG_IP], sizeof(ip));
+        isBranch = recordBase[fieldOffsets[TAG_IS_BRANCH]];
+        branchTaken = recordBase[fieldOffsets[TAG_BRANCH_TAKEN]];
+
+        uint8_t branchTakenValue = branchTaken;
+        if (config_.enabled && isBranch) {
+            branchTakenValue = predictor.transformBranch(ip, branchTaken);
         }
 
-        size_t fieldOffset = 0;
         for (size_t t = 0; t < kNumFieldTags; ++t) {
             const size_t byteWidth = kFieldSchemas[t].byte_width;
             auto* dst = reinterpret_cast<uint8_t*>(outputs[t].ptr());
@@ -71,10 +85,8 @@ void GshareSplitEncoder::encode(openzl::EncoderState& state) const {
             if (t == TAG_BRANCH_TAKEN) {
                 dst[dstOffset] = branchTakenValue;
             } else {
-                std::memcpy(dst + dstOffset, rawBytes + i * kTraceRecordSize + fieldOffset,
-                            byteWidth);
+                std::memcpy(dst + dstOffset, recordBase + fieldOffsets[t], byteWidth);
             }
-            fieldOffset += byteWidth;
         }
     }
 
