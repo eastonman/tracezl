@@ -40,3 +40,10 @@ compile_commands.json
 
 # Nix
 .direnv/
+
+# AI related
+draft.md
+draft-*.md
+plan.md
+plan-*.md
+.humanize
