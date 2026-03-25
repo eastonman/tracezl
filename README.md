@@ -123,7 +123,8 @@ Benchmarks compare tracezl against standard compression tools using a **matched-
 - **Measurement**: 3 timed iterations per codec per tier; median reported
 - **Throughput**: Computed as `original_bytes / wall_clock_seconds` for both compress and decompress
 - **Subset policy**: Record-aligned front subsets (100 MB) from each trace
-- **N/A policy**: Codecs marked N/A when their fastest level produces < 50% of the tier target speed
+- **N/A policy**: Codecs marked N/A when too slow (< 50% of tier target) or too fast (> 3x tier target) at any available level
+- **Calibration size**: Same as benchmark subset (100 MB) to ensure calibrated speeds match published results
 - **Training**: tracezl trains on a 10 MB slice for speed; training time reported separately since other tools require no training
 
 ### Running Benchmarks
@@ -145,51 +146,52 @@ nix develop
 
 | Trace | Codec | Level | Ratio | Compress (MB/s) | Decompress (MB/s) | Training (s) |
 |-------|-------|-------|------:|----------------:|------------------:|-------------:|
-| test | tracezl | N/A | N/A | N/A | N/A | 98.62 |
-| test | zstd | --fast=1 | 92.04 | 4141.30 | 2694.32 | |
-| test | gzip | -1 | 36.49 | 1201.30 | 1679.68 | |
-| test | xz | N/A | N/A | N/A | N/A | |
+| test | tracezl | N/A | N/A | N/A | N/A | 112.50 |
+| test | zstd | -9 | 129.27 | 1020.62 | 2847.78 | |
+| test | gzip | -3 | 39.01 | 1069.33 | 1700.79 | |
+| test | xz | -1 | 127.58 | 1081.01 | 1569.95 | |
 | test | bzip2 | N/A | N/A | N/A | N/A | |
-| train | tracezl | N/A | N/A | N/A | N/A | 113.46 |
-| train | zstd | --fast=1 | 92.04 | 4238.36 | 2807.72 | |
-| train | gzip | -1 | 36.49 | 1201.96 | 1640.63 | |
-| train | xz | N/A | N/A | N/A | N/A | |
+| train | tracezl | N/A | N/A | N/A | N/A | 110.55 |
+| train | zstd | -9 | 129.27 | 1037.76 | 2884.17 | |
+| train | gzip | -3 | 39.01 | 1077.35 | 1734.96 | |
+| train | xz | -1 | 127.58 | 1120.44 | 1276.65 | |
 | train | bzip2 | N/A | N/A | N/A | N/A | |
 
 #### Balanced Tier (~200 MB/s target)
 
 | Trace | Codec | Level | Ratio | Compress (MB/s) | Decompress (MB/s) | Training (s) |
 |-------|-------|-------|------:|----------------:|------------------:|-------------:|
-| test | tracezl | trained | 2971.05 | 251.21 | 460.50 | 98.62 |
-| test | zstd | -9 | 129.27 | 1031.32 | 2597.80 | |
+| test | tracezl | trained | 3105.23 | 294.19 | 470.84 | 112.50 |
+| test | zstd | N/A | N/A | N/A | N/A | |
 | test | gzip | N/A | N/A | N/A | N/A | |
-| test | xz | -2 | 155.99 | 789.92 | 1492.27 | |
+| test | xz | N/A | N/A | N/A | N/A | |
 | test | bzip2 | N/A | N/A | N/A | N/A | |
-| train | tracezl | trained | 3279.66 | 218.35 | 432.48 | 113.46 |
-| train | zstd | -9 | 129.27 | 998.83 | 2656.67 | |
+| train | tracezl | trained | 3300.83 | 209.02 | 386.82 | 110.55 |
+| train | zstd | N/A | N/A | N/A | N/A | |
 | train | gzip | N/A | N/A | N/A | N/A | |
-| train | xz | -2 | 155.99 | 812.34 | 1593.42 | |
+| train | xz | N/A | N/A | N/A | N/A | |
 | train | bzip2 | N/A | N/A | N/A | N/A | |
 
 <!-- BENCHMARK_RESULTS_END -->
 
-### Calibrated Levels
+### Calibrated Levels (on 100 MB subset)
 
-| Codec | Fast Tier Level | Calibrated Speed | Balanced Tier Level | Calibrated Speed |
-|-------|----------------|----------------:|--------------------:|----------------:|
-| zstd | --fast=1 | 982 MB/s | -9 | 260 MB/s |
-| gzip | -1 | 586 MB/s | N/A (max 48 MB/s) | N/A |
-| xz | N/A (max 449 MB/s) | N/A | -2 | 229 MB/s |
-| bzip2 | N/A (max 70 MB/s) | N/A | N/A (max 70 MB/s) | N/A |
+| Codec | Fast Tier Level | Measured Speed | Balanced Tier Level | Measured Speed |
+|-------|----------------|---------------:|--------------------:|---------------:|
+| tracezl | N/A (209-294 MB/s) | N/A | trained | 209-294 MB/s |
+| zstd | -9 | 1021-1038 MB/s | N/A (19-1031 MB/s range) | N/A |
+| gzip | -3 | 1069-1077 MB/s | N/A (max 51 MB/s) | N/A |
+| xz | -1 | 1081-1120 MB/s | N/A (max 36 MB/s) | N/A |
+| bzip2 | N/A (max 76 MB/s) | N/A | N/A (max 76 MB/s) | N/A |
 
 ### Key Observations
 
-- **tracezl achieves 2970-3280x compression ratios** on 100 MB ChampSim trace subsets — 19-21x better than xz (156x) and 23-25x better than zstd (129x at balanced tier)
-- Field-aware compression is the key advantage: splitting each 64-byte instruction into 7 field streams (IP, branch flags, registers, memory addresses) lets each ACE graph exploit field-specific patterns independently
-- At the balanced tier (~200 MB/s), tracezl compresses at 218-251 MB/s while achieving 19-21x better ratio than xz at comparable speed
-- At the fast tier (~1000 MB/s), only zstd and gzip qualify; tracezl, xz, and bzip2 cannot reach this speed
-- gzip and bzip2 are too slow for even the balanced tier (48 MB/s and 70 MB/s respectively)
-- tracezl training takes ~100-113s on 10 MB slices; the trained model is reusable across traces with similar characteristics
+- **tracezl achieves 3100-3300x compression ratios** on 100 MB ChampSim trace subsets, making it the only codec that qualifies for the balanced tier
+- At the fast tier (~1000 MB/s), zstd (-9), gzip (-3), and xz (-1) all compress at ~1000-1100 MB/s on tmpfs; zstd achieves the best ratio (129x) followed by xz (128x)
+- Standard codecs are either very fast (>1000 MB/s at lower levels) or very slow (<80 MB/s at higher levels) on this data type, with no levels landing near the 200 MB/s balanced tier target
+- tracezl is the only tool whose compress speed (209-294 MB/s) naturally falls within the balanced tier range
+- On ChampSim traces stored in tmpfs, the speed gap between codec levels is extreme because the structured binary data is either trivial to process at low effort or requires deep analysis at high effort
+- tracezl training takes ~110s on 10 MB slices; the trained model is reusable across traces with similar characteristics
 
 ## License
 

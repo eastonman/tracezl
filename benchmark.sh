@@ -16,11 +16,12 @@ RECORD_SIZE=64
 
 FAST_TIER=1000
 BALANCED_TIER=200
-NA_THRESHOLD_PCT=50  # codec marked N/A if max speed < this % of tier target
+NA_LOW_PCT=50   # codec marked N/A if max speed < this % of tier target (too slow)
+NA_HIGH_MULT=3  # codec marked N/A if closest speed > this multiple of tier target (too fast)
 
 # Calibration levels per codec
 declare -A CALIBRATE_LEVELS
-CALIBRATE_LEVELS[zstd]="--fast=9 --fast=5 --fast=3 --fast=1 -1 -3 -5 -7 -9"
+CALIBRATE_LEVELS[zstd]="--fast=9 --fast=5 --fast=3 --fast=1 -1 -3 -5 -7 -9 -12 -15 -19"
 CALIBRATE_LEVELS[gzip]="-1 -3 -5 -6 -9"
 CALIBRATE_LEVELS[xz]="-0 -1 -2 -3 -6"
 CALIBRATE_LEVELS[bzip2]="-1 -3 -5 -9"
@@ -107,19 +108,36 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 materialize_subset() {
     local src="$1" dst="$2" subset_bytes="$3"
     local ext="${src##*.}"
-    if [[ "$ext" == "xz" ]]; then
-        xz -dc "$src" 2>/dev/null | head -c "$subset_bytes" > "$dst" || true
-    elif [[ "$ext" == "gz" ]]; then
-        gzip -dc "$src" 2>/dev/null | head -c "$subset_bytes" > "$dst" || true
-    else
-        head -c "$subset_bytes" "$src" > "$dst" || true
+
+    # Decompression pipelines produce expected SIGPIPE when head closes early;
+    # we verify the output file instead of relying on exit status.
+    case "$ext" in
+        xz) (xz -dc "$src" | head -c "$subset_bytes" > "$dst") 2>/dev/null; true ;;
+        gz) (gzip -dc "$src" | head -c "$subset_bytes" > "$dst") 2>/dev/null; true ;;
+        *)  head -c "$subset_bytes" "$src" > "$dst" 2>/dev/null; true ;;
+    esac
+
+    if [[ ! -f "$dst" ]]; then
+        echo "Error: failed to create subset from $src" >&2
+        return 1
     fi
+
     local actual_size
     actual_size=$(stat -c%s "$dst" 2>/dev/null || stat -f%z "$dst")
+    if [[ "$actual_size" -eq 0 ]]; then
+        echo "Error: materialized subset from $src is empty (decompression may have failed)" >&2
+        return 1
+    fi
+
     local aligned=$(( (actual_size / RECORD_SIZE) * RECORD_SIZE ))
     if [[ "$aligned" -lt "$actual_size" ]]; then
         truncate -s "$aligned" "$dst"
     fi
+    if [[ "$aligned" -eq 0 ]]; then
+        echo "Error: subset from $src has no complete records" >&2
+        return 1
+    fi
+
     echo "$aligned"
 }
 
@@ -150,19 +168,26 @@ median() {
 
 is_na() {
     local speed="$1" tier_target="$2"
-    local threshold
-    threshold=$(echo "scale=2; $tier_target * $NA_THRESHOLD_PCT / 100" | bc)
-    (( $(echo "$speed < $threshold" | bc -l) ))
+    local low_threshold high_threshold
+    low_threshold=$(echo "scale=2; $tier_target * $NA_LOW_PCT / 100" | bc)
+    high_threshold=$(echo "scale=2; $tier_target * $NA_HIGH_MULT" | bc)
+    # Too slow OR too fast for this tier
+    (( $(echo "$speed < $low_threshold" | bc -l) )) || (( $(echo "$speed > $high_threshold" | bc -l) ))
 }
 
 # ── Calibration ──────────────────────────────────────────────────────────────
-CALIB_SIZE=$(( 10 * 1024 * 1024 ))
+# Calibrate on a benchmark-sized subset so speeds are representative of final results.
+CALIB_SIZE=$(( SUBSET_MB * 1024 * 1024 ))
 CALIB_SIZE=$(( (CALIB_SIZE / RECORD_SIZE) * RECORD_SIZE ))
 CALIB_FILE="$WORK_DIR/calib.trace"
 
-echo "Preparing calibration data (10 MB)..." >&2
-materialize_subset "${TRACE_FILES[0]}" "$CALIB_FILE" "$CALIB_SIZE" > /dev/null
-CALIB_ACTUAL=$(stat -c%s "$CALIB_FILE" 2>/dev/null || stat -f%z "$CALIB_FILE")
+echo "Preparing calibration data (${SUBSET_MB} MB, same as benchmark subset)..." >&2
+CALIB_ACTUAL=$(materialize_subset "${TRACE_FILES[0]}" "$CALIB_FILE" "$CALIB_SIZE")
+if [[ $? -ne 0 || "$CALIB_ACTUAL" -lt "$RECORD_SIZE" ]]; then
+    echo "Error: Failed to prepare calibration data from ${TRACE_FILES[0]}" >&2
+    exit 1
+fi
+echo "Calibration data: $((CALIB_ACTUAL / 1024 / 1024)) MB" >&2
 
 declare -A FAST_LEVEL BALANCED_LEVEL FAST_SPEED BALANCED_SPEED
 declare -A FAST_NA BALANCED_NA
@@ -204,7 +229,7 @@ for codec in zstd gzip xz bzip2; do
     # Apply N/A threshold to BOTH tiers
     if is_na "$best_fast_speed" "$FAST_TIER"; then
         FAST_NA[$codec]=1
-        echo "    $codec: fast tier N/A (max speed: ${best_fast_speed} MB/s < ${NA_THRESHOLD_PCT}% of ${FAST_TIER})" >&2
+        echo "    $codec: fast tier N/A (closest speed: ${best_fast_speed} MB/s, target: ${FAST_TIER} MB/s)" >&2
     else
         FAST_LEVEL[$codec]="$best_fast_level"
         FAST_SPEED[$codec]="$best_fast_speed"
@@ -213,7 +238,7 @@ for codec in zstd gzip xz bzip2; do
 
     if is_na "$best_bal_speed" "$BALANCED_TIER"; then
         BALANCED_NA[$codec]=1
-        echo "    $codec: balanced tier N/A (max speed: ${best_bal_speed} MB/s < ${NA_THRESHOLD_PCT}% of ${BALANCED_TIER})" >&2
+        echo "    $codec: balanced tier N/A (closest speed: ${best_bal_speed} MB/s, target: ${BALANCED_TIER} MB/s)" >&2
     else
         BALANCED_LEVEL[$codec]="$best_bal_level"
         BALANCED_SPEED[$codec]="$best_bal_speed"
@@ -300,7 +325,10 @@ for trace_file in "${TRACE_FILES[@]}"; do
         materialize_subset "$trace_file" "$TRAIN_FILE" "$TRAIN_BYTES" > /dev/null
         echo "  Training tracezl on ${TRAIN_MB} MB slice..." >&2
         train_start=$(date +%s%N)
-        "$TRACEZL_BIN" train "$TRAIN_FILE" "$local_config" -t 2 > /dev/null 2>&1
+        if ! "$TRACEZL_BIN" train "$TRAIN_FILE" "$local_config" -t 2 > /dev/null 2>&1; then
+            echo "Error: tracezl training failed for $trace_name" >&2
+            exit 1
+        fi
         train_end=$(date +%s%N)
         training_time=$(echo "scale=2; ($train_end - $train_start) / 1000000000" | bc)
         echo "  Training time: ${training_time}s" >&2
@@ -395,7 +423,7 @@ echo "- Training subset: ${TRAIN_MB} MB"
 echo "- Runs per codec per tier: ${RUNS} (median reported)"
 echo "- Noise elimination: all I/O on tmpfs ($TMPDIR_BASE), warmup run before measurement"
 echo "- Throughput = original_bytes / wall_clock_seconds"
-echo "- N/A threshold: codec marked N/A if max calibrated speed < ${NA_THRESHOLD_PCT}% of tier target"
+echo "- N/A threshold: codec marked N/A if speed < ${NA_LOW_PCT}% of tier target (too slow) or > ${NA_HIGH_MULT}x tier target (too fast)"
 echo ""
 
 for tier_name in "fast" "balanced"; do
