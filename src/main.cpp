@@ -89,6 +89,7 @@ int main(int argc, char** argv) {
     decompress->callback([&]() {
         try {
             validateThreads(num_threads);
+            // Decompress allows any positive chunk size (no record-alignment needed)
             if (chunk_size == 0) {
                 throw std::runtime_error("Chunk size must be greater than 0");
             }

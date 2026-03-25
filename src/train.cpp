@@ -19,14 +19,7 @@ void train_compressor(const std::string& trace_path, const std::string& config_p
     std::ifstream sizeCheck = tracezl::openInputFile(trace_path, "trace file");
     size_t traceSize = sizeCheck.tellg();
     sizeCheck.close();
-    if (traceSize == 0) {
-        throw std::runtime_error("Trace file is empty, no training data available");
-    }
-    if (traceSize % kTraceRecordSize != 0) {
-        throw std::runtime_error("Trace file size (" + std::to_string(traceSize) +
-                                 " bytes) is not a multiple of the record size (" +
-                                 std::to_string(kTraceRecordSize) + " bytes). File may be corrupt.");
-    }
+    tracezl::validateTraceAlignment(traceSize, "Trace file");
 
     openzl::tools::io::InputSetBuilder builder(true);
     builder.add_path(trace_path);

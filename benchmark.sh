@@ -114,14 +114,10 @@ materialize_subset() {
     # expected SIGPIPE (head closed early after reading enough bytes)
     # from real decompressor failures (corrupt input, missing file).
     case "$ext" in
-        xz)
-            xz -dc "$src" 2>/dev/null | head -c "$subset_bytes" > "$dst"
-            pipe_statuses=("${PIPESTATUS[@]}")
-            decompressor_rc="${pipe_statuses[0]}"
-            head_rc="${pipe_statuses[1]}"
-            ;;
-        gz)
-            gzip -dc "$src" 2>/dev/null | head -c "$subset_bytes" > "$dst"
+        xz|gz)
+            local decomp_cmd
+            if [[ "$ext" == "xz" ]]; then decomp_cmd="xz -dc"; else decomp_cmd="gzip -dc"; fi
+            $decomp_cmd "$src" 2>/dev/null | head -c "$subset_bytes" > "$dst"
             pipe_statuses=("${PIPESTATUS[@]}")
             decompressor_rc="${pipe_statuses[0]}"
             head_rc="${pipe_statuses[1]}"
@@ -234,12 +230,11 @@ calibrate_codecs() {
         for level in ${CALIBRATE_LEVELS[$codec]}; do
             local calib_out="$WORK_DIR/calib_${codec}.out"
             local secs speed
-            case "$codec" in
-                zstd) secs=$(time_cmd zstd $level -o "$calib_out" "$calib_file") || continue ;;
-                gzip) secs=$(time_cmd bash -c "gzip $level -c '$calib_file' > '$calib_out'") || continue ;;
-                xz)   secs=$(time_cmd bash -c "xz $level -c '$calib_file' > '$calib_out'") || continue ;;
-                bzip2) secs=$(time_cmd bash -c "bzip2 $level -c '$calib_file' > '$calib_out'") || continue ;;
-            esac
+            if [[ "$codec" == "zstd" ]]; then
+                secs=$(time_cmd zstd $level -o "$calib_out" "$calib_file") || continue
+            else
+                secs=$(time_cmd bash -c "$codec $level -c '$calib_file' > '$calib_out'") || continue
+            fi
             if (( $(echo "$secs < 0.001" | bc -l) )); then secs="0.001"; fi
             speed=$(throughput "$calib_bytes" "$secs")
 
@@ -284,6 +279,10 @@ calibrate_codecs() {
 
 declare -A FAST_LEVEL BALANCED_LEVEL FAST_SPEED BALANCED_SPEED
 declare -A FAST_NA BALANCED_NA
+
+tier_target() {
+    if [[ "$1" == "fast" ]]; then echo "$FAST_TIER"; else echo "$BALANCED_TIER"; fi
+}
 
 # ── Benchmark Execution ──────────────────────────────────────────────────────
 SUBSET_BYTES=$(( SUBSET_MB * 1024 * 1024 ))
@@ -413,9 +412,10 @@ for trace_file in "${TRACE_FILES[@]}"; do
 
     # Determine which tiers tracezl qualifies for based on its measured speed
     for tier_name in "fast" "balanced"; do
-        if [[ "$tier_name" == "fast" ]]; then tier_target=$FAST_TIER; else tier_target=$BALANCED_TIER; fi
+        local tt
+        tt=$(tier_target "$tier_name")
 
-        if is_na "$tzl_comp_speed" "$tier_target"; then
+        if is_na "$tzl_comp_speed" "$tt"; then
             ALL_RESULTS+=("$trace_name|$tier_name|tracezl|N/A|N/A|N/A|N/A|$training_time")
         else
             ALL_RESULTS+=("$trace_name|$tier_name|tracezl|trained|$tzl_ratio|$tzl_comp_speed|$tzl_decomp_speed|$training_time")
@@ -424,50 +424,45 @@ for trace_file in "${TRACE_FILES[@]}"; do
 
     # Benchmark standard codecs per tier
     for tier_name in "fast" "balanced"; do
-        if [[ "$tier_name" == "fast" ]]; then tier_target=$FAST_TIER; else tier_target=$BALANCED_TIER; fi
-        echo "  --- $tier_name tier (~${tier_target} MB/s) ---" >&2
+        local tt
+        tt=$(tier_target "$tier_name")
+        echo "  --- $tier_name tier (~${tt} MB/s) ---" >&2
 
         for codec in zstd gzip xz bzip2; do
-            local_level=""
+            # Look up level and N/A status for the current tier
+            local na_key level_key
             if [[ "$tier_name" == "fast" ]]; then
-                if [[ -n "${FAST_NA[$codec]+x}" ]]; then
-                    ALL_RESULTS+=("$trace_name|$tier_name|$codec|N/A|N/A|N/A|N/A|")
-                    echo "    $codec: N/A for $tier_name tier" >&2
-                    continue
-                fi
-                local_level="${FAST_LEVEL[$codec]}"
+                na_key="${FAST_NA[$codec]+x}"
+                level_key="${FAST_LEVEL[$codec]:-}"
             else
-                if [[ -n "${BALANCED_NA[$codec]+x}" ]]; then
-                    ALL_RESULTS+=("$trace_name|$tier_name|$codec|N/A|N/A|N/A|N/A|")
-                    echo "    $codec: N/A for $tier_name tier" >&2
-                    continue
-                fi
-                local_level="${BALANCED_LEVEL[$codec]}"
+                na_key="${BALANCED_NA[$codec]+x}"
+                level_key="${BALANCED_LEVEL[$codec]:-}"
             fi
+
+            if [[ -n "$na_key" ]]; then
+                ALL_RESULTS+=("$trace_name|$tier_name|$codec|N/A|N/A|N/A|N/A|")
+                echo "    $codec: N/A for $tier_name tier" >&2
+                continue
+            fi
+            local_level="$level_key"
 
             echo "    $codec (level $local_level)..." >&2
             codec_out="$WORK_DIR/bench_${codec}.out"
             codec_decomp="$WORK_DIR/bench_${codec}.decomp"
 
-            result=""
-            case "$codec" in
-                zstd) result=$(run_codec_benchmark "$codec" \
-                    "zstd $local_level -o '$codec_out' '$RAW_FILE'" \
-                    "zstd -d -o '$codec_decomp' '$codec_out'" \
-                    "$codec_out" "$codec_decomp" "$RAW_FILE" "$actual_bytes") ;;
-                gzip) result=$(run_codec_benchmark "$codec" \
-                    "bash -c \"gzip $local_level -c '$RAW_FILE' > '$codec_out'\"" \
-                    "bash -c \"gzip -dc '$codec_out' > '$codec_decomp'\"" \
-                    "$codec_out" "$codec_decomp" "$RAW_FILE" "$actual_bytes") ;;
-                xz) result=$(run_codec_benchmark "$codec" \
-                    "bash -c \"xz $local_level -c '$RAW_FILE' > '$codec_out'\"" \
-                    "bash -c \"xz -dc '$codec_out' > '$codec_decomp'\"" \
-                    "$codec_out" "$codec_decomp" "$RAW_FILE" "$actual_bytes") ;;
-                bzip2) result=$(run_codec_benchmark "$codec" \
-                    "bash -c \"bzip2 $local_level -c '$RAW_FILE' > '$codec_out'\"" \
-                    "bash -c \"bzip2 -dc '$codec_out' > '$codec_decomp'\"" \
-                    "$codec_out" "$codec_decomp" "$RAW_FILE" "$actual_bytes") ;;
-            esac
+            # zstd uses native -o flag; gzip/xz/bzip2 use -c with shell redirection
+            local compress_cmd decompress_cmd
+            if [[ "$codec" == "zstd" ]]; then
+                compress_cmd="zstd $local_level -o '$codec_out' '$RAW_FILE'"
+                decompress_cmd="zstd -d -o '$codec_decomp' '$codec_out'"
+            else
+                compress_cmd="bash -c \"$codec $local_level -c '$RAW_FILE' > '$codec_out'\""
+                decompress_cmd="bash -c \"$codec -dc '$codec_out' > '$codec_decomp'\""
+            fi
+
+            result=$(run_codec_benchmark "$codec" \
+                "$compress_cmd" "$decompress_cmd" \
+                "$codec_out" "$codec_decomp" "$RAW_FILE" "$actual_bytes")
 
             if [[ -z "$result" ]]; then
                 echo "Error: $codec benchmark failed for $trace_name ($tier_name tier)" >&2
@@ -496,11 +491,8 @@ echo "- N/A threshold: codec marked N/A if speed < ${NA_LOW_PCT}% of tier target
 echo ""
 
 for tier_name in "fast" "balanced"; do
-    if [[ "$tier_name" == "fast" ]]; then
-        echo "### Fast Tier (~${FAST_TIER} MB/s target)"
-    else
-        echo "### Balanced Tier (~${BALANCED_TIER} MB/s target)"
-    fi
+    tt=$(tier_target "$tier_name")
+    echo "### ${tier_name^} Tier (~${tt} MB/s target)"
     echo ""
     echo "| Trace | Codec | Level | Ratio | Compress (MB/s) | Decompress (MB/s) | Training Time (s) |"
     echo "|-------|-------|-------|------:|----------------:|------------------:|------------------:|"

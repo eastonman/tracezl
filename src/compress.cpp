@@ -33,12 +33,7 @@ void compress_trace(const std::string& trace_path, const std::string& output_pat
         return;
     }
 
-    // Detect malformed trailing bytes (not a whole number of trace records)
-    if (totalSize % kTraceRecordSize != 0) {
-        throw std::runtime_error("Trace file size (" + std::to_string(totalSize) +
-                                 " bytes) is not a multiple of the record size (" +
-                                 std::to_string(kTraceRecordSize) + " bytes). File may be corrupt.");
-    }
+    tracezl::validateTraceAlignment(totalSize, "Trace file");
 
     std::ofstream outFile = tracezl::openOutputFile(output_path, "output file");
 
