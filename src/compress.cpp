@@ -49,7 +49,7 @@ void compress_trace(const std::string& trace_path, const std::string& output_pat
     const size_t max_queue_size = num_threads * 2;
 
     size_t processed = 0;
-    size_t totalCompressed = 0;
+    size_t totalCompressed = tracezl::kCompressedPrefixSize;  // include fingerprint prefix
 
     while (processed < totalSize) {
         // Flow control: if queue is full, write one result

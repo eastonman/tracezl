@@ -44,6 +44,7 @@ struct GshareConfig {
     uint8_t history_bits;
     uint8_t initial_counter;
     uint8_t reset_policy;
+    bool legacy = false;  // true if loaded from a pre-wrapper config (no TZL header)
 };
 
 // Wrap an OpenZL blob with tracezl gshare metadata.

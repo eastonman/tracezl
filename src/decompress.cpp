@@ -66,8 +66,10 @@ void decompress_trace(const std::string& compressed_path, const std::string& out
     size_t compFileSize = compFile.tellg();
     compFile.seekg(0);
 
-    // Read and verify config fingerprint prefix
-    if (compFileSize >= tracezl::kCompressedPrefixSize) {
+    // Read and verify config fingerprint prefix (only present in new-format compressed files).
+    // Legacy compressed files (produced before the fingerprint was added) start directly
+    // with OpenZL frames and have no prefix. Skip the check for legacy configs.
+    if (!gshareCfg.legacy && compFileSize >= tracezl::kCompressedPrefixSize) {
         uint32_t storedFp;
         compFile.read(reinterpret_cast<char*>(&storedFp), sizeof(storedFp));
         uint32_t expectedFp = tracezl::configFingerprint(gshareCfg);

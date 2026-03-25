@@ -27,7 +27,7 @@ std::string unwrapConfig(const std::string& wrappedConfig, GshareConfig& config)
     bool hasHeader = (wrappedConfig.size() >= kConfigHeaderSize &&
                       std::memcmp(wrappedConfig.data(), kConfigMagic, 4) == 0);
     if (!hasHeader) {
-        config = GshareConfig{false, 12, 2, kResetPerFrame};
+        config = GshareConfig{false, 12, 2, kResetPerFrame, true};
         return wrappedConfig;
     }
 
