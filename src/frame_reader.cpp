@@ -12,15 +12,11 @@ FrameProbeResult probeFrameBoundary(const char* data, size_t available) {
     ZL_Report sizeReport = ZL_getCompressedSize(data, available);
 
     if (ZL_isError(sizeReport)) {
-        // OpenZL returns an error if the header is incomplete or corrupt.
-        // We distinguish: if there's very little data, assume we need more;
-        // otherwise treat it as corrupt.
-        // OpenZL frames need at least a few bytes for the header.
-        // A safe heuristic: if we have < 8 bytes, assume incomplete header.
-        if (available < 8) {
-            return {FrameProbeResult::kNeedMoreData, 0};
-        }
-        return {FrameProbeResult::kCorrupt, 0};
+        // ZL_getCompressedSize fails for both truncated headers and corrupt data.
+        // We cannot distinguish locally — always report kNeedMoreData so the caller
+        // can retry with a larger buffer. The caller should declare corruption only
+        // after all input has been exhausted (EOF reached and retries produce no progress).
+        return {FrameProbeResult::kNeedMoreData, 0};
     }
 
     size_t frameSize = ZL_RES_value(sizeReport);

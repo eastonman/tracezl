@@ -98,6 +98,12 @@ find_dependency(zstd)"
             pkgs.git
             pkgs.cli11
             openzl
+            # Benchmark dependencies
+            pkgs.xz
+            pkgs.bzip2
+            pkgs.zstd
+            pkgs.gzip
+            pkgs.time  # GNU time for precise timing
           ];
         };
       }

@@ -98,17 +98,14 @@ void decompress_trace(const std::string& compressed_path, const std::string& out
         tracezl::FrameProbeResult probe =
             tracezl::probeFrameBoundary(buffer.data() + bufferPos, buffer.size() - bufferPos);
 
-        if (probe.status == tracezl::FrameProbeResult::kCorrupt) {
-            throw std::runtime_error(
-                "Corrupt compressed data at offset " + std::to_string(compProcessed));
-        }
-
         if (probe.status == tracezl::FrameProbeResult::kNeedMoreData) {
             compactBuffer(buffer, bufferPos);
             size_t bytesRead = readIntoBuffer(compFile, buffer, kLargeReadSize);
             if (bytesRead == 0) {
+                // All input exhausted but still can't parse a frame — data is corrupt
                 throw std::runtime_error(
-                    "Truncated frame header at offset " + std::to_string(compProcessed));
+                    "Corrupt or truncated compressed data at offset " +
+                    std::to_string(compProcessed));
             }
             continue;
         }
