@@ -89,7 +89,9 @@ int main(int argc, char** argv) {
     decompress->callback([&]() {
         try {
             validateThreads(num_threads);
-            validateChunkSize(chunk_size);
+            if (chunk_size == 0) {
+                throw std::runtime_error("Chunk size must be greater than 0");
+            }
             decompress_trace(compressed_path, output_path, config_path, chunk_size, num_threads);
         } catch (const std::exception& e) {
             std::cerr << "Error: " << e.what() << "\n";

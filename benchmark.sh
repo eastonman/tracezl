@@ -430,7 +430,7 @@ for trace_file in "${TRACE_FILES[@]}"; do
             codec_out="$WORK_DIR/bench_${codec}.out"
             codec_decomp="$WORK_DIR/bench_${codec}.decomp"
 
-            local result=""
+            result=""
             case "$codec" in
                 zstd) result=$(run_codec_benchmark "$codec" \
                     "zstd $local_level -o '$codec_out' '$RAW_FILE'" \
