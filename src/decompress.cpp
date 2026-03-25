@@ -8,6 +8,7 @@
 #include "common.h"
 #include "compressor.h"
 #include "config_io.h"
+#include "config_wrapper.h"
 #include "frame_reader.h"
 #include "openzl/cpp/DCtx.hpp"
 #include "openzl/zl_decompress.h"
@@ -57,7 +58,9 @@ void decompress_trace(const std::string& compressed_path, const std::string& out
               << num_threads << " threads..." << std::endl;
 
     std::string configData = tracezl::loadBinaryFile(config_path, "config file");
-    auto compressor = tracezl::createCompressorFromSerialized(configData);
+    uint16_t historyBits;
+    std::string openzlBlob = tracezl::unwrapConfig(configData, historyBits);
+    auto compressor = tracezl::createCompressorFromSerialized(openzlBlob, historyBits);
 
     std::ifstream compFile = tracezl::openInputFile(compressed_path, "compressed file");
     size_t compFileSize = compFile.tellg();
@@ -122,8 +125,9 @@ void decompress_trace(const std::string& compressed_path, const std::string& out
         std::vector<char> frameData(buffer.begin() + bufferPos,
                                     buffer.begin() + bufferPos + cSize);
 
-        futures.push_back(pool.run([frame = std::move(frameData)]() -> std::string {
+        futures.push_back(pool.run([frame = std::move(frameData), historyBits]() -> std::string {
             openzl::DCtx dctx;
+            tracezl::registerGshareDecoder(dctx, historyBits);
             return dctx.decompressSerial(std::string_view(frame.data(), frame.size()));
         }));
 

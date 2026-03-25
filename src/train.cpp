@@ -8,6 +8,8 @@
 #include "common.h"
 #include "compressor.h"
 #include "config_io.h"
+#include "config_wrapper.h"
+#include "gshare_codec.h"
 #include "tools/io/InputSetBuilder.h"
 
 void train_compressor(const std::string& trace_path, const std::string& config_path,
@@ -25,14 +27,20 @@ void train_compressor(const std::string& trace_path, const std::string& config_p
     builder.add_path(trace_path);
     auto inputs = std::move(builder).build();
 
+    const size_t history_bits = tracezl::kDefaultHistoryBits;
+
     openzl::Compressor compressor;
-    ZL_GraphID startGraph = tracezl::registerGraph(compressor);
+    ZL_GraphID startGraph = tracezl::registerGraph(compressor, history_bits);
 
     openzl::unwrap(ZL_Compressor_selectStartingGraphID(compressor.get(), startGraph),
                    "Failed to select starting graph");
 
+    auto compressorGenFunc = [history_bits](openzl::poly::string_view serialized) {
+        return tracezl::createCompressorFromSerialized(serialized, history_bits);
+    };
+
     openzl::training::TrainParams params = {
-        .compressorGenFunc = tracezl::createCompressorFromSerialized,
+        .compressorGenFunc = compressorGenFunc,
         .threads = (uint32_t)num_threads,
         .noClustering = true,
         .paretoFrontier = true};
@@ -44,9 +52,14 @@ void train_compressor(const std::string& trace_path, const std::string& config_p
         throw std::runtime_error("Training produced no compressor candidates");
     }
 
+    // Wrap OpenZL blob with tracezl gshare metadata
+    std::string openzlBlob(*result[0]);
+    std::string wrappedConfig = tracezl::wrapConfig(openzlBlob, static_cast<uint16_t>(history_bits));
+
     std::ofstream out = tracezl::openOutputFile(config_path, "output config file");
-    out << *result[0];
+    out.write(wrappedConfig.data(), wrappedConfig.size());
     out.close();
 
-    std::cout << "Training complete. Config saved to " << config_path << std::endl;
+    std::cout << "Training complete. Config saved to " << config_path
+              << " (history_bits=" << history_bits << ")" << std::endl;
 }

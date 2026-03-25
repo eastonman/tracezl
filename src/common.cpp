@@ -1,9 +1,11 @@
 #include "common.h"
 
 #include <cassert>
+#include <memory>
 #include <vector>
 
 #include "champsim_trace.h"
+#include "gshare_codec.h"
 #include "openzl/codecs/zl_ace.h"
 #include "openzl/zl_errors.h"
 
@@ -65,34 +67,36 @@ ZL_Report traceDispatchFn(ZL_Graph* graph, ZL_Edge* inputEdges[], size_t numInpu
     return ZL_returnSuccess();
 }
 
-ZL_GraphID registerGraph(openzl::Compressor& compressor) {
+static ZL_NodeID registerGshareSplitEncoder(openzl::Compressor& compressor, size_t history_bits) {
+    return openzl::CustomEncoder::registerCustomEncoder(
+        compressor, std::make_shared<GshareSplitEncoder>(history_bits));
+}
+
+ZL_GraphID registerGraph(openzl::Compressor& compressor, size_t history_bits) {
+    // Build 7 ACE graphs, one per field stream
     std::vector<ZL_GraphID> aceGraphs;
     for (size_t i = 0; i < kNumFieldTags; ++i) {
         aceGraphs.push_back(ZL_Compressor_buildACEGraph(compressor.get()));
     }
 
-    auto parsingGraphName = "ChampSimTraceParser";
-    auto parsingGraph = compressor.getGraph(parsingGraphName);
+    // Register the gshare split encoder as a custom node
+    ZL_NodeID gshareSplitNode = registerGshareSplitEncoder(compressor, history_bits);
 
-    if (!parsingGraph) {
-        ZL_Type inputTypeMask = ZL_Type_serial;
-        ZL_FunctionGraphDesc desc = {.name = parsingGraphName,
-                                     .graph_f = traceDispatchFn,
-                                     .inputTypeMasks = &inputTypeMask,
-                                     .nbInputs = 1,
-                                     .customGraphs = NULL,
-                                     .nbCustomGraphs = 0,
-                                     .localParams = {}};
-        parsingGraph = compressor.registerFunctionGraph(desc);
-    }
-
-    openzl::GraphParameters params = {.customGraphs = std::move(aceGraphs)};
-    return compressor.parameterizeGraph(parsingGraph.value(), params);
+    // Create a static graph: GshareSplit -> 7 ACE graphs
+    return ZL_Compressor_registerStaticGraph_fromNode(
+        compressor.get(), gshareSplitNode, aceGraphs.data(), aceGraphs.size());
 }
 
-std::unique_ptr<openzl::Compressor> createCompressorFromSerialized(openzl::poly::string_view serialized) {
+void registerGshareDecoder(openzl::DCtx& dctx, size_t history_bits) {
+    dctx.registerCustomDecoder(
+        std::make_shared<GshareSplitDecoder>(history_bits));
+}
+
+std::unique_ptr<openzl::Compressor> createCompressorFromSerialized(
+    openzl::poly::string_view serialized, size_t history_bits) {
     auto compressor = std::make_unique<openzl::Compressor>();
-    registerGraph(*compressor);
+    // Must register the custom encoder before deserializing
+    registerGshareSplitEncoder(*compressor, history_bits);
     compressor->deserialize(serialized);
     return compressor;
 }

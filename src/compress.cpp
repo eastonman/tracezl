@@ -9,6 +9,7 @@
 #include "common.h"
 #include "compressor.h"
 #include "config_io.h"
+#include "config_wrapper.h"
 #include "openzl/cpp/CCtx.hpp"
 #include "openzl/zl_compress.h"
 #include "tools/training/utils/thread_pool.h"
@@ -19,7 +20,9 @@ void compress_trace(const std::string& trace_path, const std::string& output_pat
               << std::endl;
 
     std::string configData = tracezl::loadBinaryFile(config_path, "config file");
-    auto compressor = tracezl::createCompressorFromSerialized(configData);
+    uint16_t historyBits;
+    std::string openzlBlob = tracezl::unwrapConfig(configData, historyBits);
+    auto compressor = tracezl::createCompressorFromSerialized(openzlBlob, historyBits);
     compressor->setParameter(openzl::CParam::FormatVersion, ZL_MAX_FORMAT_VERSION);
 
     std::ifstream inFile = tracezl::openInputFile(trace_path, "trace file");
