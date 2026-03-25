@@ -104,6 +104,7 @@ find_dependency(zstd)"
             pkgs.zstd
             pkgs.gzip
             pkgs.time  # GNU time for precise timing
+            pkgs.bc    # arithmetic in benchmark script
           ];
         };
       }
