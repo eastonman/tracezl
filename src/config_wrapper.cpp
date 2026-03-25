@@ -56,6 +56,12 @@ std::string unwrapConfig(const std::string& wrappedConfig, GshareConfig& config)
             " in config. Expected 0-3.");
     }
 
+    if (header.reset_policy != kResetPerFrame) {
+        throw std::runtime_error(
+            "Unsupported reset_policy " + std::to_string(header.reset_policy) +
+            " in config. Only per-frame reset (0) is supported.");
+    }
+
     config.enabled = (header.flags & kGshareEnabledFlag) != 0;
     config.history_bits = header.history_bits;
     config.initial_counter = header.initial_counter;

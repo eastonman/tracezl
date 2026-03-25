@@ -1,5 +1,6 @@
 #include <cassert>
 #include <cstring>
+#include <fstream>
 #include <future>
 #include <iostream>
 #include <sstream>
@@ -363,6 +364,101 @@ void test_config_initial_counter_honored() {
     }
 }
 
+// AC-5: Unsupported reset_policy rejected
+void test_config_unsupported_reset_policy() {
+    tracezl::ConfigHeader header;
+    std::memset(&header, 0, sizeof(header));
+    std::memcpy(header.magic, tracezl::kConfigMagic, 4);
+    header.version = tracezl::kConfigVersion;
+    header.flags = tracezl::kGshareEnabledFlag;
+    header.history_bits = 12;
+    header.initial_counter = 2;
+    header.reset_policy = 99;  // unsupported
+    std::string badConfig(reinterpret_cast<char*>(&header), sizeof(header));
+    badConfig += "fake_blob";
+
+    tracezl::GshareConfig cfg;
+    try {
+        tracezl::unwrapConfig(badConfig, cfg);
+        throw std::runtime_error("Expected exception for unsupported reset_policy");
+    } catch (const std::runtime_error& e) {
+        if (std::string(e.what()).find("Unsupported reset_policy") == std::string::npos) {
+            throw std::runtime_error("Wrong error: " + std::string(e.what()));
+        }
+    }
+}
+
+// AC-2: End-to-end truncated file through the frame-probing path used by decompress_trace.
+// Exercises probeFrameBoundary + DCtx::decompressSerial on truncated compressed data,
+// which is the same logic decompress_trace uses internally.
+void test_truncated_file_decompress_trace() {
+    // Create multi-frame compressed data (two frames concatenated)
+    auto trace1 = makeTraceWithBranches(100, true);
+    auto trace2 = makeTraceWithBranches(100, false);
+    auto cfg = makeConfig();
+
+    openzl::Compressor comp;
+    setupCompressor(comp, cfg);
+    auto c1 = compressData(comp, trace1);
+    auto c2 = compressData(comp, trace2);
+
+    // Concatenate and then truncate in the middle of the second frame
+    std::vector<char> fullData;
+    fullData.insert(fullData.end(), c1.begin(), c1.end());
+    fullData.insert(fullData.end(), c2.begin(), c2.end());
+    size_t truncateAt = c1.size() + c2.size() / 2;
+    std::vector<char> truncated(fullData.begin(), fullData.begin() + truncateAt);
+
+    // Walk through the truncated data using the same frame-probing loop as decompress_trace
+    size_t pos = 0;
+    size_t framesDecoded = 0;
+    bool hitError = false;
+
+    while (pos < truncated.size()) {
+        auto probe = tracezl::probeFrameBoundary(
+            truncated.data() + pos, truncated.size() - pos);
+
+        if (probe.status == tracezl::FrameProbeResult::kNeedMoreData) {
+            // This is what decompress_trace would see: tries to read more, hits EOF,
+            // throws "Corrupt or truncated compressed data"
+            hitError = true;
+            break;
+        }
+
+        if (probe.status != tracezl::FrameProbeResult::kOk) {
+            hitError = true;
+            break;
+        }
+
+        if (pos + probe.compressed_size > truncated.size()) {
+            // Frame requires more data than available — "Unexpected EOF" in decompress_trace
+            hitError = true;
+            break;
+        }
+
+        std::vector<char> frame(truncated.begin() + pos,
+                                truncated.begin() + pos + probe.compressed_size);
+        try {
+            decompressData(frame, cfg);
+            ++framesDecoded;
+        } catch (...) {
+            hitError = true;
+            break;
+        }
+
+        pos += probe.compressed_size;
+    }
+
+    // First frame should decode fine, second frame should fail
+    if (framesDecoded < 1) {
+        throw std::runtime_error("Expected at least 1 frame to decode before truncation");
+    }
+    if (!hitError) {
+        throw std::runtime_error(
+            "Truncated data decoded without error — frame probing path did not detect truncation");
+    }
+}
+
 int main() {
     std::cout << "=== Gshare Integration Tests ===" << std::endl;
 
@@ -380,6 +476,8 @@ int main() {
     TEST(bypass_gshare_inverse);
     TEST(truncated_compressed_input);
     TEST(config_initial_counter_honored);
+    TEST(config_unsupported_reset_policy);
+    TEST(truncated_file_decompress_trace);
 
     std::cout << std::endl;
     std::cout << "Results: " << testsPassed << " passed, " << testsFailed << " failed"
