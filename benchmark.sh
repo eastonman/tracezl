@@ -126,10 +126,14 @@ materialize_subset() {
             decompressor_rc="${pipe_statuses[0]}"
             head_rc="${pipe_statuses[1]}"
             ;;
-        *)
+        trace|champsimtrace)
             head -c "$subset_bytes" "$src" > "$dst"
             decompressor_rc=0
             head_rc=$?
+            ;;
+        *)
+            echo "Error: unsupported file extension '.$ext' for $src (expected .trace, .champsimtrace, .xz, or .gz)" >&2
+            return 1
             ;;
     esac
 
