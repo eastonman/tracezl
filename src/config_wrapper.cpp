@@ -5,11 +5,15 @@
 
 namespace tracezl {
 
-std::string wrapConfig(const std::string& openzlBlob, uint16_t historyBits) {
+std::string wrapConfig(const std::string& openzlBlob, const GshareConfig& config) {
     ConfigHeader header;
+    std::memset(&header, 0, sizeof(header));
     std::memcpy(header.magic, kConfigMagic, 4);
     header.version = kConfigVersion;
-    header.history_bits = historyBits;
+    header.flags = config.enabled ? kGshareEnabledFlag : 0;
+    header.history_bits = config.history_bits;
+    header.initial_counter = config.initial_counter;
+    header.reset_policy = config.reset_policy;
 
     std::string result(kConfigHeaderSize + openzlBlob.size(), '\0');
     std::memcpy(&result[0], &header, kConfigHeaderSize);
@@ -17,7 +21,7 @@ std::string wrapConfig(const std::string& openzlBlob, uint16_t historyBits) {
     return result;
 }
 
-std::string unwrapConfig(const std::string& wrappedConfig, uint16_t& historyBits) {
+std::string unwrapConfig(const std::string& wrappedConfig, GshareConfig& config) {
     if (wrappedConfig.size() < kConfigHeaderSize) {
         throw std::runtime_error(
             "Config file too small (" + std::to_string(wrappedConfig.size()) +
@@ -46,7 +50,17 @@ std::string unwrapConfig(const std::string& wrappedConfig, uint16_t& historyBits
             " in config. Expected 1-20.");
     }
 
-    historyBits = header.history_bits;
+    if (header.initial_counter > 3) {
+        throw std::runtime_error(
+            "Invalid initial_counter " + std::to_string(header.initial_counter) +
+            " in config. Expected 0-3.");
+    }
+
+    config.enabled = (header.flags & kGshareEnabledFlag) != 0;
+    config.history_bits = header.history_bits;
+    config.initial_counter = header.initial_counter;
+    config.reset_policy = header.reset_policy;
+
     return wrappedConfig.substr(kConfigHeaderSize);
 }
 

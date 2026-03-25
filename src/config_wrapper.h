@@ -7,7 +7,9 @@
 namespace tracezl {
 
 // tracezl config wrapper format:
-// [magic: 4 bytes "TZL\0"] [version: uint16] [history_bits: uint16] [openzl_blob...]
+// [magic: 4 bytes "TZL\0"] [wrapper_version: uint16] [flags: uint8]
+// [history_bits: uint8] [initial_counter: uint8] [reset_policy: uint8]
+// [reserved: 2 bytes] [openzl_blob...]
 //
 // This wrapper stores gshare configuration metadata alongside the OpenZL
 // serialized compressor blob. Runtime predictor state (PHT/GHR) is never
@@ -15,22 +17,50 @@ namespace tracezl {
 // each compressed frame.
 
 constexpr char kConfigMagic[4] = {'T', 'Z', 'L', '\0'};
-constexpr uint16_t kConfigVersion = 1;
-constexpr size_t kConfigHeaderSize = 8;  // 4 (magic) + 2 (version) + 2 (history_bits)
+constexpr uint16_t kConfigVersion = 2;
+constexpr size_t kConfigHeaderSize = 12;
+
+// Flags byte
+constexpr uint8_t kGshareEnabledFlag = 0x01;
+
+// Reset policy values
+constexpr uint8_t kResetPerFrame = 0;  // reset predictor at each compressed frame
 
 struct ConfigHeader {
-    char magic[4];
-    uint16_t version;
-    uint16_t history_bits;
+    char magic[4];          // "TZL\0"
+    uint16_t version;       // wrapper format version
+    uint8_t flags;          // bit 0: gshare enabled
+    uint8_t history_bits;   // gshare history length (1-20)
+    uint8_t initial_counter; // initial PHT counter value (0-3)
+    uint8_t reset_policy;   // 0 = reset per frame
+    uint8_t reserved[2];    // future use, must be 0
 };
 
-static_assert(sizeof(ConfigHeader) == kConfigHeaderSize, "ConfigHeader must be 8 bytes");
+static_assert(sizeof(ConfigHeader) == kConfigHeaderSize, "ConfigHeader must be 12 bytes");
+
+// Gshare configuration metadata extracted from config file
+struct GshareConfig {
+    bool enabled;
+    uint8_t history_bits;
+    uint8_t initial_counter;
+    uint8_t reset_policy;
+};
 
 // Wrap an OpenZL blob with tracezl gshare metadata.
-std::string wrapConfig(const std::string& openzlBlob, uint16_t historyBits);
+std::string wrapConfig(const std::string& openzlBlob, const GshareConfig& config);
 
-// Unwrap a tracezl config file. Returns the OpenZL blob and extracts history_bits.
+// Unwrap a tracezl config file. Returns the OpenZL blob and gshare config.
 // Throws if the config is invalid or has unsupported version.
-std::string unwrapConfig(const std::string& wrappedConfig, uint16_t& historyBits);
+std::string unwrapConfig(const std::string& wrappedConfig, GshareConfig& config);
+
+// Create default gshare config
+inline GshareConfig defaultGshareConfig(uint8_t history_bits = 12) {
+    return GshareConfig{
+        .enabled = true,
+        .history_bits = history_bits,
+        .initial_counter = 2,  // weakly taken
+        .reset_policy = kResetPerFrame,
+    };
+}
 
 }  // namespace tracezl

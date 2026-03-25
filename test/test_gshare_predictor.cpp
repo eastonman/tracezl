@@ -77,21 +77,28 @@ void test_initial_prediction() {
     ASSERT_TRUE(pred.predict(0x400100));
 }
 
-// AC-1: Update increments counter on taken
+// AC-1: Update increments counter on taken — verify via transform behavior
 void test_update_taken_increments() {
-    tracezl::GsharePredictor pred(12);
-    uint64_t ip = 0x400100;
-    // index = ip & 0xFFF = 0x100
-    pred.update(ip, true);
-    // After update: PHT[0x100] should be 3 (was 2, incremented)
-    // But GHR changed to 1, so predict(same ip) now indexes differently
-    // Let's verify by creating a fresh predictor and checking counter directly
-    tracezl::GsharePredictor pred2(12);
-    // predict should be true initially (counter=2, taken)
-    ASSERT_TRUE(pred2.predict(ip));
-    pred2.update(ip, true);
-    // Now GHR=1, so next predict(ip) indexes ip XOR 1
-    // But counter at original index was incremented to 3
+    // Use two predictors: one updated with taken, one with not-taken.
+    // After update(taken), the counter at the same index should be higher,
+    // making a subsequent prediction more likely "taken".
+    tracezl::GsharePredictor pred_taken(4);   // small PHT for isolation
+    tracezl::GsharePredictor pred_nottaken(4);
+
+    uint64_t ip = 0x0;  // index = 0 XOR 0 = 0
+    // Both start with counter[0]=2 (weakly taken), predict taken
+    ASSERT_TRUE(pred_taken.predict(ip));
+    ASSERT_TRUE(pred_nottaken.predict(ip));
+
+    // Update one with taken, one with not-taken
+    pred_taken.update(ip, true);     // counter[0]: 2 -> 3
+    pred_nottaken.update(ip, false); // counter[0]: 2 -> 1
+
+    // After update, GHR=1 for taken, GHR=0 for nottaken
+    // For pred_taken: next predict(ip=0) indexes 0 XOR 1 = 1, counter[1]=2, still taken
+    // For pred_nottaken: next predict(ip=0) indexes 0 XOR 0 = 0, counter[0]=1, not taken
+    ASSERT_TRUE(pred_taken.predict(ip));    // counter[1]=2, taken
+    ASSERT_FALSE(pred_nottaken.predict(ip)); // counter[0]=1, not taken
 }
 
 // AC-1: Counter saturation at max (3)
