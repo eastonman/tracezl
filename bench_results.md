@@ -12,27 +12,27 @@
 
 | Trace | Codec | Level | Ratio | Compress (MB/s) | Decompress (MB/s) | Training Time (s) |
 |-------|-------|-------|------:|----------------:|------------------:|------------------:|
-| test | tracezl | N/A | N/A | N/A | N/A | 112.50 |
-| test | zstd | -9 | 129.27 | 1020.62 | 2847.78 |  |
-| test | gzip | -3 | 39.01 | 1069.33 | 1700.79 |  |
-| test | xz | -1 | 127.58 | 1081.01 | 1569.95 |  |
+| test | tracezl | N/A | N/A | N/A | N/A | 102.88 |
+| test | zstd | -9 | 129.27 | 1018.02 | 2719.60 |  |
+| test | gzip | -3 | 39.01 | 1054.38 | 1711.18 |  |
+| test | xz | -1 | 127.58 | 1156.33 | 1575.57 |  |
 | test | bzip2 | N/A | N/A | N/A | N/A |  |
-| train | tracezl | N/A | N/A | N/A | N/A | 110.55 |
-| train | zstd | -9 | 129.27 | 1037.76 | 2884.17 |  |
-| train | gzip | -3 | 39.01 | 1077.35 | 1734.96 |  |
-| train | xz | -1 | 127.58 | 1120.44 | 1276.65 |  |
+| train | tracezl | N/A | N/A | N/A | N/A | 104.21 |
+| train | zstd | -9 | 129.27 | 1014.87 | 2867.95 |  |
+| train | gzip | -3 | 39.01 | 1074.31 | 1704.76 |  |
+| train | xz | -1 | 127.58 | 1138.93 | 1517.12 |  |
 | train | bzip2 | N/A | N/A | N/A | N/A |  |
 
 ### Balanced Tier (~200 MB/s target)
 
 | Trace | Codec | Level | Ratio | Compress (MB/s) | Decompress (MB/s) | Training Time (s) |
 |-------|-------|-------|------:|----------------:|------------------:|------------------:|
-| test | tracezl | trained | 3105.23 | 294.19 | 470.84 | 112.50 |
+| test | tracezl | trained | 366.21 | 236.24 | 422.36 | 102.88 |
 | test | zstd | N/A | N/A | N/A | N/A |  |
 | test | gzip | N/A | N/A | N/A | N/A |  |
 | test | xz | N/A | N/A | N/A | N/A |  |
 | test | bzip2 | N/A | N/A | N/A | N/A |  |
-| train | tracezl | trained | 3300.83 | 209.02 | 386.82 | 110.55 |
+| train | tracezl | trained | 2541.63 | 230.33 | 453.18 | 104.21 |
 | train | zstd | N/A | N/A | N/A | N/A |  |
 | train | gzip | N/A | N/A | N/A | N/A |  |
 | train | xz | N/A | N/A | N/A | N/A |  |

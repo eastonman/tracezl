@@ -108,14 +108,44 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 materialize_subset() {
     local src="$1" dst="$2" subset_bytes="$3"
     local ext="${src##*.}"
+    local pipe_statuses head_rc decompressor_rc
 
-    # Decompression pipelines produce expected SIGPIPE when head closes early;
-    # we verify the output file instead of relying on exit status.
+    # Run decompression pipeline and capture PIPESTATUS to distinguish
+    # expected SIGPIPE (head closed early after reading enough bytes)
+    # from real decompressor failures (corrupt input, missing file).
     case "$ext" in
-        xz) (xz -dc "$src" | head -c "$subset_bytes" > "$dst") 2>/dev/null; true ;;
-        gz) (gzip -dc "$src" | head -c "$subset_bytes" > "$dst") 2>/dev/null; true ;;
-        *)  head -c "$subset_bytes" "$src" > "$dst" 2>/dev/null; true ;;
+        xz)
+            xz -dc "$src" 2>/dev/null | head -c "$subset_bytes" > "$dst"
+            pipe_statuses=("${PIPESTATUS[@]}")
+            decompressor_rc="${pipe_statuses[0]}"
+            head_rc="${pipe_statuses[1]}"
+            ;;
+        gz)
+            gzip -dc "$src" 2>/dev/null | head -c "$subset_bytes" > "$dst"
+            pipe_statuses=("${PIPESTATUS[@]}")
+            decompressor_rc="${pipe_statuses[0]}"
+            head_rc="${pipe_statuses[1]}"
+            ;;
+        *)
+            head -c "$subset_bytes" "$src" > "$dst"
+            decompressor_rc=0
+            head_rc=$?
+            ;;
     esac
+
+    # head exit 0 means it read its full byte budget.
+    # Decompressor exit 141 (SIGPIPE) is expected when head closes early.
+    # Any other decompressor error with head also failing means real corruption.
+    if [[ "$head_rc" -ne 0 ]]; then
+        echo "Error: head failed (exit $head_rc) reading $src" >&2
+        rm -f "$dst"
+        return 1
+    fi
+    if [[ "$decompressor_rc" -ne 0 && "$decompressor_rc" -ne 141 ]]; then
+        echo "Error: decompressor failed (exit $decompressor_rc) on $src" >&2
+        rm -f "$dst"
+        return 1
+    fi
 
     if [[ ! -f "$dst" ]]; then
         echo "Error: failed to create subset from $src" >&2
@@ -125,7 +155,7 @@ materialize_subset() {
     local actual_size
     actual_size=$(stat -c%s "$dst" 2>/dev/null || stat -f%z "$dst")
     if [[ "$actual_size" -eq 0 ]]; then
-        echo "Error: materialized subset from $src is empty (decompression may have failed)" >&2
+        echo "Error: materialized subset from $src is empty" >&2
         return 1
     fi
 
@@ -308,7 +338,10 @@ for trace_file in "${TRACE_FILES[@]}"; do
     echo "=== Benchmarking: $trace_name ===" >&2
 
     RAW_FILE="$WORK_DIR/raw_${trace_name}.trace"
-    actual_bytes=$(materialize_subset "$trace_file" "$RAW_FILE" "$SUBSET_BYTES")
+    if ! actual_bytes=$(materialize_subset "$trace_file" "$RAW_FILE" "$SUBSET_BYTES"); then
+        echo "Error: failed to materialize subset from $trace_file" >&2
+        exit 1
+    fi
 
     if [[ "$actual_bytes" -lt "$RECORD_SIZE" ]]; then
         echo "  Warning: trace too small ($actual_bytes bytes), skipping." >&2
@@ -322,7 +355,10 @@ for trace_file in "${TRACE_FILES[@]}"; do
     if [[ -z "$local_config" ]]; then
         local_config="$WORK_DIR/tracezl_${trace_name}.config"
         TRAIN_FILE="$WORK_DIR/train_${trace_name}.trace"
-        materialize_subset "$trace_file" "$TRAIN_FILE" "$TRAIN_BYTES" > /dev/null
+        if ! materialize_subset "$trace_file" "$TRAIN_FILE" "$TRAIN_BYTES" > /dev/null; then
+            echo "Error: failed to materialize training subset from $trace_file" >&2
+            exit 1
+        fi
         echo "  Training tracezl on ${TRAIN_MB} MB slice..." >&2
         train_start=$(date +%s%N)
         if ! "$TRACEZL_BIN" train "$TRAIN_FILE" "$local_config" -t 2 > /dev/null 2>&1; then
