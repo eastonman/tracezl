@@ -40,6 +40,10 @@ void compress_trace(const std::string& trace_path, const std::string& output_pat
 
     std::ofstream outFile = tracezl::openOutputFile(output_path, "output file");
 
+    // Write config fingerprint prefix so decompression can detect mismatched configs
+    uint32_t fp = tracezl::configFingerprint(gshareCfg);
+    outFile.write(reinterpret_cast<const char*>(&fp), sizeof(fp));
+
     openzl::training::ThreadPool pool(num_threads);
     std::deque<std::future<std::string>> futures;
     const size_t max_queue_size = num_threads * 2;

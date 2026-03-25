@@ -66,6 +66,20 @@ void decompress_trace(const std::string& compressed_path, const std::string& out
     size_t compFileSize = compFile.tellg();
     compFile.seekg(0);
 
+    // Read and verify config fingerprint prefix
+    if (compFileSize >= tracezl::kCompressedPrefixSize) {
+        uint32_t storedFp;
+        compFile.read(reinterpret_cast<char*>(&storedFp), sizeof(storedFp));
+        uint32_t expectedFp = tracezl::configFingerprint(gshareCfg);
+        if (storedFp != expectedFp) {
+            throw std::runtime_error(
+                "Config mismatch: the compressed file was created with different gshare "
+                "settings than the provided config file. Please use the same config that "
+                "was used for compression.");
+        }
+        compFileSize -= tracezl::kCompressedPrefixSize;
+    }
+
     std::ofstream outFile = tracezl::openOutputFile(output_path, "output file");
 
     openzl::training::ThreadPool pool(num_threads);

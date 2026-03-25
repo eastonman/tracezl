@@ -93,8 +93,9 @@ void registerGshareDecoder(openzl::DCtx& dctx, const GshareConfig& config) {
         std::make_shared<GshareSplitDecoder>(config));
 }
 
-// Register the legacy function graph so old serialized configs (pre-wrapper,
-// trained against "ChampSimTraceParser") can still deserialize.
+// Register the legacy function graph with ACE parameterization so old serialized
+// configs (pre-wrapper, trained against "ChampSimTraceParser") can still deserialize.
+// This mirrors the original registerGraph from the base branch.
 static void registerLegacyGraph(openzl::Compressor& compressor) {
     auto existing = compressor.getGraph("ChampSimTraceParser");
     if (!existing) {
@@ -106,8 +107,17 @@ static void registerLegacyGraph(openzl::Compressor& compressor) {
                                      .customGraphs = NULL,
                                      .nbCustomGraphs = 0,
                                      .localParams = {}};
-        compressor.registerFunctionGraph(desc);
+        existing = compressor.registerFunctionGraph(desc);
     }
+
+    // Build ACE sub-graphs and parameterize (required for deserialization of
+    // configs that reference the parameterized "ChampSimTraceParser" graph).
+    std::vector<ZL_GraphID> aceGraphs;
+    for (size_t i = 0; i < kNumFieldTags; ++i) {
+        aceGraphs.push_back(ZL_Compressor_buildACEGraph(compressor.get()));
+    }
+    openzl::GraphParameters params = {.customGraphs = std::move(aceGraphs)};
+    compressor.parameterizeGraph(existing.value(), params);
 }
 
 std::unique_ptr<openzl::Compressor> createCompressorFromSerialized(

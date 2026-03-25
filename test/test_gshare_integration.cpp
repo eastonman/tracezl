@@ -438,10 +438,11 @@ void test_truncated_file_decompress_trace() {
         std::vector<char> data(fullSize);
         cf.read(data.data(), fullSize);
 
-        // Enumerate frame boundaries using probeFrameBoundary
+        // Skip the 4-byte config fingerprint prefix before scanning frames
+        size_t dataStart = tracezl::kCompressedPrefixSize;
         std::vector<size_t> frameBoundaries;
-        frameBoundaries.push_back(0);
-        size_t pos = 0;
+        frameBoundaries.push_back(dataStart);
+        size_t pos = dataStart;
         while (pos < fullSize) {
             auto probe = tracezl::probeFrameBoundary(data.data() + pos, fullSize - pos);
             if (probe.status != tracezl::FrameProbeResult::kOk) break;

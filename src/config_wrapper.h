@@ -53,6 +53,21 @@ std::string wrapConfig(const std::string& openzlBlob, const GshareConfig& config
 // Throws if the config is invalid or has unsupported version.
 std::string unwrapConfig(const std::string& wrappedConfig, GshareConfig& config);
 
+// Compressed file prefix: 4-byte fingerprint of the GshareConfig used during
+// compression. Verified during decompression to detect config mismatches early.
+constexpr size_t kCompressedPrefixSize = 4;
+
+// Compute a 4-byte fingerprint from gshare config parameters.
+// Used as a prefix in compressed output files to detect config mismatches.
+inline uint32_t configFingerprint(const GshareConfig& config) {
+    uint32_t fp = 0;
+    fp |= (config.enabled ? 1u : 0u);
+    fp |= static_cast<uint32_t>(config.history_bits) << 8;
+    fp |= static_cast<uint32_t>(config.initial_counter) << 16;
+    fp |= static_cast<uint32_t>(config.reset_policy) << 24;
+    return fp;
+}
+
 // Create default gshare config
 inline GshareConfig defaultGshareConfig(uint8_t history_bits = 12) {
     return GshareConfig{
