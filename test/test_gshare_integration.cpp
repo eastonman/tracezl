@@ -1,4 +1,5 @@
 #include <cassert>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <future>
@@ -6,10 +7,12 @@
 #include <sstream>
 #include <stdexcept>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 #include "champsim_trace.h"
 #include "common.h"
+#include "compressor.h"
 #include "config_wrapper.h"
 #include "frame_reader.h"
 #include "gshare_codec.h"
@@ -388,74 +391,68 @@ void test_config_unsupported_reset_policy() {
     }
 }
 
-// AC-2: End-to-end truncated file through the frame-probing path used by decompress_trace.
-// Exercises probeFrameBoundary + DCtx::decompressSerial on truncated compressed data,
-// which is the same logic decompress_trace uses internally.
+// AC-2: End-to-end truncated file through the production decompress_trace() entry point.
+// Trains on a synthetic trace, compresses to a file with small chunks (producing multiple
+// frames), truncates the compressed file, then calls decompress_trace() directly and
+// asserts it throws rather than silently producing partial output.
 void test_truncated_file_decompress_trace() {
-    // Create multi-frame compressed data (two frames concatenated)
-    auto trace1 = makeTraceWithBranches(100, true);
-    auto trace2 = makeTraceWithBranches(100, false);
-    auto cfg = makeConfig();
+    std::string tmpDir = "/tmp/tracezl_test_truncated_" + std::to_string(getpid());
+    std::string tracePath = tmpDir + "/input.trace";
+    std::string configPath = tmpDir + "/config.tzl";
+    std::string compressedPath = tmpDir + "/compressed.zl";
+    std::string truncatedPath = tmpDir + "/truncated.zl";
+    std::string outputPath = tmpDir + "/output.trace";
 
-    openzl::Compressor comp;
-    setupCompressor(comp, cfg);
-    auto c1 = compressData(comp, trace1);
-    auto c2 = compressData(comp, trace2);
-
-    // Concatenate and then truncate in the middle of the second frame
-    std::vector<char> fullData;
-    fullData.insert(fullData.end(), c1.begin(), c1.end());
-    fullData.insert(fullData.end(), c2.begin(), c2.end());
-    size_t truncateAt = c1.size() + c2.size() / 2;
-    std::vector<char> truncated(fullData.begin(), fullData.begin() + truncateAt);
-
-    // Walk through the truncated data using the same frame-probing loop as decompress_trace
-    size_t pos = 0;
-    size_t framesDecoded = 0;
-    bool hitError = false;
-
-    while (pos < truncated.size()) {
-        auto probe = tracezl::probeFrameBoundary(
-            truncated.data() + pos, truncated.size() - pos);
-
-        if (probe.status == tracezl::FrameProbeResult::kNeedMoreData) {
-            // This is what decompress_trace would see: tries to read more, hits EOF,
-            // throws "Corrupt or truncated compressed data"
-            hitError = true;
-            break;
-        }
-
-        if (probe.status != tracezl::FrameProbeResult::kOk) {
-            hitError = true;
-            break;
-        }
-
-        if (pos + probe.compressed_size > truncated.size()) {
-            // Frame requires more data than available — "Unexpected EOF" in decompress_trace
-            hitError = true;
-            break;
-        }
-
-        std::vector<char> frame(truncated.begin() + pos,
-                                truncated.begin() + pos + probe.compressed_size);
-        try {
-            decompressData(frame, cfg);
-            ++framesDecoded;
-        } catch (...) {
-            hitError = true;
-            break;
-        }
-
-        pos += probe.compressed_size;
+    // Create temp directory
+    std::string mkdirCmd = "mkdir -p " + tmpDir;
+    if (system(mkdirCmd.c_str()) != 0) {
+        throw std::runtime_error("Failed to create temp directory");
     }
 
-    // First frame should decode fine, second frame should fail
-    if (framesDecoded < 1) {
-        throw std::runtime_error("Expected at least 1 frame to decode before truncation");
+    // Cleanup on exit (including exceptions)
+    struct Cleanup {
+        std::string dir;
+        ~Cleanup() { (void)system(("rm -rf " + dir).c_str()); }
+    } cleanup{tmpDir};
+
+    // Write a synthetic trace file (2000 instructions = 128KB)
+    auto trace = makeTraceWithBranches(2000, false);
+    {
+        std::ofstream f(tracePath, std::ios::binary);
+        f.write(trace.data(), trace.size());
     }
-    if (!hitError) {
+
+    // Train (gshare disabled for speed — baseline mode uses single candidate)
+    train_compressor(tracePath, configPath, 1, false);
+
+    // Compress with small chunk size to produce multiple frames
+    compress_trace(tracePath, compressedPath, configPath, 10240, 1);
+
+    // Read compressed file, truncate to ~60% (mid-frame), write truncated version
+    {
+        std::ifstream cf(compressedPath, std::ios::binary | std::ios::ate);
+        size_t fullSize = cf.tellg();
+        cf.seekg(0);
+        std::vector<char> data(fullSize);
+        cf.read(data.data(), fullSize);
+
+        size_t truncateAt = fullSize * 6 / 10;  // ~60% — should land mid-frame
+        std::ofstream tf(truncatedPath, std::ios::binary);
+        tf.write(data.data(), truncateAt);
+    }
+
+    // Call the real decompress_trace — must throw on truncated input
+    bool threw = false;
+    try {
+        decompress_trace(truncatedPath, outputPath, configPath, 10240, 1);
+    } catch (const std::exception&) {
+        threw = true;
+    }
+
+    if (!threw) {
         throw std::runtime_error(
-            "Truncated data decoded without error — frame probing path did not detect truncation");
+            "decompress_trace() succeeded on truncated compressed file — "
+            "production path does not detect truncation");
     }
 }
 
