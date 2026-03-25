@@ -2,12 +2,13 @@
 
 #include <memory>
 
+#include "champsim_trace.h"
 #include "openzl/cpp/Compressor.hpp"
 #include "openzl/zl_graph_api.h"
 
 namespace tracezl {
 
-// Define tags for our fields
+// Field tag indices (must match kFieldSchemas order in champsim_trace.h)
 enum FieldTag {
     TAG_IP = 0,
     TAG_IS_BRANCH,
@@ -16,10 +17,12 @@ enum FieldTag {
     TAG_SOURCE_REGS,
     TAG_DEST_MEM,
     TAG_SOURCE_MEM,
-    NUM_TAGS
 };
 
-// Common helper functions
+static_assert(TAG_SOURCE_MEM + 1 == kNumFieldTags,
+              "FieldTag enum must have exactly kNumFieldTags entries");
+
+// Graph registration and dispatch
 ZL_Report traceDispatchFn(ZL_Graph* graph, ZL_Edge* inputEdges[], size_t numInputs) noexcept;
 ZL_GraphID registerGraph(openzl::Compressor& compressor);
 std::unique_ptr<openzl::Compressor> createCompressorFromSerialized(

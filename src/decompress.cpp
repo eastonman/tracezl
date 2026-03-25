@@ -7,42 +7,68 @@
 
 #include "common.h"
 #include "compressor.h"
+#include "config_io.h"
+#include "frame_reader.h"
 #include "openzl/cpp/DCtx.hpp"
 #include "openzl/zl_decompress.h"
 #include "tools/training/utils/thread_pool.h"
 
-// Removed using namespace
+namespace {
+
+constexpr size_t kReadBlockSize = 64 * 1024;
+constexpr size_t kLargeReadSize = 1024 * 1024;
+
+// Compact the buffer by erasing already-consumed bytes at the front.
+void compactBuffer(std::vector<char>& buffer, size_t& pos) {
+    if (pos > 0) {
+        buffer.erase(buffer.begin(), buffer.begin() + pos);
+        pos = 0;
+    }
+}
+
+// Read more data from the stream into the buffer. Returns bytes actually read.
+size_t readIntoBuffer(std::ifstream& stream, std::vector<char>& buffer, size_t amount) {
+    size_t currentSize = buffer.size();
+    buffer.resize(currentSize + amount);
+    stream.read(buffer.data() + currentSize, amount);
+    size_t bytesRead = stream.gcount();
+    buffer.resize(currentSize + bytesRead);
+    return bytesRead;
+}
+
+// Ensure the buffer has at least `needed` bytes available starting at `pos`.
+// Reads from `stream` as necessary. Returns true if enough data is available.
+bool ensureBufferData(std::ifstream& stream, std::vector<char>& buffer, size_t& pos,
+                      size_t needed) {
+    while (buffer.size() - pos < needed) {
+        if (stream.eof()) return false;
+        compactBuffer(buffer, pos);
+        size_t toRead = std::max(needed - buffer.size(), kLargeReadSize);
+        if (readIntoBuffer(stream, buffer, toRead) == 0) return false;
+    }
+    return true;
+}
+
+}  // namespace
 
 void decompress_trace(const std::string& compressed_path, const std::string& output_path,
                       const std::string& config_path, size_t chunk_size, size_t num_threads) {
     std::cout << "Decompressing " << compressed_path << " to " << output_path << " with "
               << num_threads << " threads..." << std::endl;
 
-    // Load config
-    std::ifstream configFile(config_path, std::ios::binary | std::ios::ate);
-    if (!configFile) throw std::runtime_error("Cannot open config file");
-    size_t configSize = configFile.tellg();
-    configFile.seekg(0);
-    std::string configData(configSize, '\0');
-    configFile.read(&configData[0], configSize);
-
+    std::string configData = tracezl::loadBinaryFile(config_path, "config file");
     auto compressor = tracezl::createCompressorFromSerialized(configData);
 
-    // Open Files
-    std::ifstream compFile(compressed_path, std::ios::binary | std::ios::ate);
-    if (!compFile) throw std::runtime_error("Cannot open compressed file");
+    std::ifstream compFile = tracezl::openInputFile(compressed_path, "compressed file");
     size_t compFileSize = compFile.tellg();
     compFile.seekg(0);
 
-    std::ofstream outFile(output_path, std::ios::binary);
-    if (!outFile) throw std::runtime_error("Cannot open output file");
+    std::ofstream outFile = tracezl::openOutputFile(output_path, "output file");
 
-    // Thread Pool
     openzl::training::ThreadPool pool(num_threads);
     std::deque<std::future<std::string>> futures;
     const size_t max_queue_size = num_threads * 2;
 
-    // Buffer for reading compressed data
     std::vector<char> buffer;
     buffer.reserve(chunk_size + 4096);
 
@@ -51,7 +77,7 @@ void decompress_trace(const std::string& compressed_path, const std::string& out
     size_t totalDecompressed = 0;
 
     while (true) {
-        // Flow control
+        // Flow control: drain one result if the queue is full
         if (futures.size() >= max_queue_size) {
             std::string result = futures.front().get();
             futures.pop_front();
@@ -59,71 +85,43 @@ void decompress_trace(const std::string& compressed_path, const std::string& out
             totalDecompressed += result.size();
         }
 
-        // Ensure we have data
-        if (buffer.size() - bufferPos < 64) {
-            if (bufferPos > 0) {
-                buffer.erase(buffer.begin(), buffer.begin() + bufferPos);
-                bufferPos = 0;
-            }
-            size_t currentSize = buffer.size();
-            buffer.resize(currentSize + 64 * 1024);
-            compFile.read(buffer.data() + currentSize, 64 * 1024);
-            size_t read = compFile.gcount();
-            buffer.resize(currentSize + read);
-
-            if (read == 0 && buffer.empty()) break;
+        // Refill buffer if running low
+        if (buffer.size() - bufferPos < kReadBlockSize) {
+            compactBuffer(buffer, bufferPos);
+            size_t bytesRead = readIntoBuffer(compFile, buffer, kReadBlockSize);
+            if (bytesRead == 0 && buffer.empty()) break;
         }
 
-        if (buffer.empty()) break;
+        if (buffer.size() - bufferPos == 0) break;
 
-        // Check frame size
-        ZL_Report sizeReport =
-            ZL_getCompressedSize(buffer.data() + bufferPos, buffer.size() - bufferPos);
+        // Probe frame boundary using the extracted helper
+        tracezl::FrameProbeResult probe =
+            tracezl::probeFrameBoundary(buffer.data() + bufferPos, buffer.size() - bufferPos);
 
-        if (ZL_isError(sizeReport)) {
-            if (compFile.eof()) {
+        if (probe.status == tracezl::FrameProbeResult::kNeedMoreData) {
+            compactBuffer(buffer, bufferPos);
+            size_t bytesRead = readIntoBuffer(compFile, buffer, kLargeReadSize);
+            if (bytesRead == 0) {
+                // All input exhausted but still can't parse a frame — data is corrupt
                 throw std::runtime_error(
-                    "Corrupt compressed file or truncated frame header at offset " +
+                    "Corrupt or truncated compressed data at offset " +
                     std::to_string(compProcessed));
             }
-            if (bufferPos > 0) {
-                buffer.erase(buffer.begin(), buffer.begin() + bufferPos);
-                bufferPos = 0;
-            }
-            size_t currentSize = buffer.size();
-            size_t toRead = 1024 * 1024;
-            buffer.resize(currentSize + toRead);
-            compFile.read(buffer.data() + currentSize, toRead);
-            size_t read = compFile.gcount();
-            buffer.resize(currentSize + read);
             continue;
         }
 
-        size_t cSize = ZL_RES_value(sizeReport);
+        size_t cSize = probe.compressed_size;
 
-        // Ensure full frame
-        while (buffer.size() - bufferPos < cSize) {
-            if (compFile.eof()) {
-                throw std::runtime_error("Unexpected EOF: Compressed frame requires " +
-                                         std::to_string(cSize) + " bytes.");
-            }
-            if (bufferPos > 0) {
-                buffer.erase(buffer.begin(), buffer.begin() + bufferPos);
-                bufferPos = 0;
-            }
-            size_t needed = cSize - buffer.size();
-            size_t toRead = std::max(needed, size_t(1024 * 1024));
-            size_t currentSize = buffer.size();
-            buffer.resize(currentSize + toRead);
-            compFile.read(buffer.data() + currentSize, toRead);
-            size_t read = compFile.gcount();
-            buffer.resize(currentSize + read);
+        // Ensure the full frame is in the buffer
+        if (!ensureBufferData(compFile, buffer, bufferPos, cSize)) {
+            throw std::runtime_error("Unexpected EOF: frame requires " + std::to_string(cSize) +
+                                     " bytes at offset " + std::to_string(compProcessed));
         }
 
-        // Copy frame data for task
-        std::vector<char> frameData(buffer.begin() + bufferPos, buffer.begin() + bufferPos + cSize);
+        // Copy frame data and submit decompression task
+        std::vector<char> frameData(buffer.begin() + bufferPos,
+                                    buffer.begin() + bufferPos + cSize);
 
-        // Submit task
         futures.push_back(pool.run([frame = std::move(frameData)]() -> std::string {
             openzl::DCtx dctx;
             return dctx.decompressSerial(std::string_view(frame.data(), frame.size()));
@@ -135,7 +133,7 @@ void decompress_trace(const std::string& compressed_path, const std::string& out
         std::cout << "\rSubmitted: " << (compProcessed * 100 / compFileSize) << "%" << std::flush;
     }
 
-    // Drain
+    // Drain remaining futures
     while (!futures.empty()) {
         std::string result = futures.front().get();
         futures.pop_front();

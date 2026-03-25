@@ -22,6 +22,7 @@ find_package(CLI11 REQUIRED)
 add_executable(tracezl
     src/main.cpp
     src/common.cpp
+    src/frame_reader.cpp
     src/train.cpp
     src/compress.cpp
     src/decompress.cpp
@@ -40,8 +41,34 @@ target_link_libraries(tracezl PRIVATE
 target_include_directories(tracezl PRIVATE
     src
     "${CMAKE_CURRENT_SOURCE_DIR}/openzl-src/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/openzl-src" # For tools headers
+    "${CMAKE_CURRENT_SOURCE_DIR}/openzl-src"
 )
-target_include_directories(tracezl PRIVATE src)
 
 install(TARGETS tracezl DESTINATION bin)
+
+# Shared library for unit tests (all sources except main)
+add_library(tracezl_lib STATIC
+    src/common.cpp
+    src/frame_reader.cpp
+    src/train.cpp
+    src/compress.cpp
+    src/decompress.cpp
+)
+target_include_directories(tracezl_lib PUBLIC
+    src
+    "${CMAKE_CURRENT_SOURCE_DIR}/openzl-src/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/openzl-src"
+)
+target_link_libraries(tracezl_lib PUBLIC
+    ${LIB_TOOLS_TRAINING}
+    ${LIB_TOOLS_IO}
+    ${LIB_LOGGER}
+    OpenZL::openzl_cpp
+    OpenZL::openzl
+)
+
+# Test: frame reader unit test
+enable_testing()
+add_executable(test_frame_reader test/test_frame_reader.cpp)
+target_link_libraries(test_frame_reader PRIVATE tracezl_lib)
+add_test(NAME frame_reader COMMAND test_frame_reader)
