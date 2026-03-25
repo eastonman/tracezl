@@ -72,7 +72,7 @@ void decompress_trace(const std::string& compressed_path, const std::string& out
     if (!gshareCfg.legacy && compFileSize >= tracezl::kCompressedPrefixSize) {
         uint32_t storedFp;
         compFile.read(reinterpret_cast<char*>(&storedFp), sizeof(storedFp));
-        uint32_t expectedFp = tracezl::configFingerprint(gshareCfg);
+        uint32_t expectedFp = tracezl::configFingerprint(configData);
         if (storedFp != expectedFp) {
             throw std::runtime_error(
                 "Config mismatch: the compressed file was created with different gshare "

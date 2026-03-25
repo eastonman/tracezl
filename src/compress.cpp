@@ -44,7 +44,7 @@ void compress_trace(const std::string& trace_path, const std::string& output_pat
     // can detect mismatched configs. Legacy configs produce legacy compressed
     // files without a prefix.
     if (!gshareCfg.legacy) {
-        uint32_t fp = tracezl::configFingerprint(gshareCfg);
+        uint32_t fp = tracezl::configFingerprint(configData);
         outFile.write(reinterpret_cast<const char*>(&fp), sizeof(fp));
     }
 

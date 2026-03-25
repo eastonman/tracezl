@@ -54,19 +54,20 @@ std::string wrapConfig(const std::string& openzlBlob, const GshareConfig& config
 // Throws if the config is invalid or has unsupported version.
 std::string unwrapConfig(const std::string& wrappedConfig, GshareConfig& config);
 
-// Compressed file prefix: 4-byte fingerprint of the GshareConfig used during
-// compression. Verified during decompression to detect config mismatches early.
+// Compressed file prefix: 4-byte fingerprint of the full wrapped config (gshare
+// params + serialized OpenZL model). Verified during decompression to detect
+// config mismatches early, including different training runs with the same gshare settings.
 constexpr size_t kCompressedPrefixSize = 4;
 
-// Compute a 4-byte fingerprint from gshare config parameters.
-// Used as a prefix in compressed output files to detect config mismatches.
-inline uint32_t configFingerprint(const GshareConfig& config) {
-    uint32_t fp = 0;
-    fp |= (config.enabled ? 1u : 0u);
-    fp |= static_cast<uint32_t>(config.history_bits) << 8;
-    fp |= static_cast<uint32_t>(config.initial_counter) << 16;
-    fp |= static_cast<uint32_t>(config.reset_policy) << 24;
-    return fp;
+// Compute a 4-byte FNV-1a hash of the full wrapped config file content.
+// Covers both gshare parameters and the serialized OpenZL model blob.
+inline uint32_t configFingerprint(const std::string& wrappedConfig) {
+    uint32_t hash = 0x811c9dc5u;  // FNV-1a offset basis
+    for (unsigned char c : wrappedConfig) {
+        hash ^= c;
+        hash *= 0x01000193u;  // FNV-1a prime
+    }
+    return hash;
 }
 
 // Create default gshare config
