@@ -40,16 +40,20 @@ void compress_trace(const std::string& trace_path, const std::string& output_pat
 
     std::ofstream outFile = tracezl::openOutputFile(output_path, "output file");
 
-    // Write config fingerprint prefix so decompression can detect mismatched configs
-    uint32_t fp = tracezl::configFingerprint(gshareCfg);
-    outFile.write(reinterpret_cast<const char*>(&fp), sizeof(fp));
+    // Write config fingerprint prefix for non-legacy configs so decompression
+    // can detect mismatched configs. Legacy configs produce legacy compressed
+    // files without a prefix.
+    if (!gshareCfg.legacy) {
+        uint32_t fp = tracezl::configFingerprint(gshareCfg);
+        outFile.write(reinterpret_cast<const char*>(&fp), sizeof(fp));
+    }
 
     openzl::training::ThreadPool pool(num_threads);
     std::deque<std::future<std::string>> futures;
     const size_t max_queue_size = num_threads * 2;
 
     size_t processed = 0;
-    size_t totalCompressed = tracezl::kCompressedPrefixSize;  // include fingerprint prefix
+    size_t totalCompressed = gshareCfg.legacy ? 0 : tracezl::kCompressedPrefixSize;
 
     while (processed < totalSize) {
         // Flow control: if queue is full, write one result

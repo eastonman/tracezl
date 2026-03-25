@@ -62,6 +62,7 @@ std::string unwrapConfig(const std::string& wrappedConfig, GshareConfig& config)
     config.history_bits = header.history_bits;
     config.initial_counter = header.initial_counter;
     config.reset_policy = header.reset_policy;
+    config.legacy = false;
 
     return wrappedConfig.substr(kConfigHeaderSize);
 }
