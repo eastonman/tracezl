@@ -5,42 +5,43 @@
 #include <stdexcept>
 #include <vector>
 
+#include "champsim_trace.h"
 #include "common.h"
 #include "compressor.h"
+#include "config_io.h"
 #include "openzl/cpp/CCtx.hpp"
 #include "openzl/zl_compress.h"
 #include "tools/training/utils/thread_pool.h"
-
-// Removed using namespace
 
 void compress_trace(const std::string& trace_path, const std::string& output_path,
                     const std::string& config_path, size_t chunk_size, size_t num_threads) {
     std::cout << "Compressing " << trace_path << " with " << num_threads << " threads..."
               << std::endl;
 
-    // Load config
-    std::ifstream configFile(config_path, std::ios::binary | std::ios::ate);
-    if (!configFile) throw std::runtime_error("Cannot open config file");
-    size_t configSize = configFile.tellg();
-    configFile.seekg(0);
-    std::string configData(configSize, '\0');
-    configFile.read(&configData[0], configSize);
-
-    // Setup compressor (shared across threads)
+    std::string configData = tracezl::loadBinaryFile(config_path, "config file");
     auto compressor = tracezl::createCompressorFromSerialized(configData);
     compressor->setParameter(openzl::CParam::FormatVersion, ZL_MAX_FORMAT_VERSION);
 
-    // Open Input File
-    std::ifstream inFile(trace_path, std::ios::binary | std::ios::ate);
-    if (!inFile) throw std::runtime_error("Cannot open trace file");
+    std::ifstream inFile = tracezl::openInputFile(trace_path, "trace file");
     size_t totalSize = inFile.tellg();
     inFile.seekg(0);
 
-    // Open Output File
-    std::ofstream outFile(output_path, std::ios::binary);
-    if (!outFile) throw std::runtime_error("Cannot open output file");
+    // Empty trace produces empty output
+    if (totalSize == 0) {
+        tracezl::openOutputFile(output_path, "output file");
+        std::cout << "Empty trace file, nothing to compress." << std::endl;
+        return;
+    }
 
-    // Thread Pool
+    // Detect malformed trailing bytes (not a whole number of trace records)
+    if (totalSize % kTraceRecordSize != 0) {
+        throw std::runtime_error("Trace file size (" + std::to_string(totalSize) +
+                                 " bytes) is not a multiple of the record size (" +
+                                 std::to_string(kTraceRecordSize) + " bytes). File may be corrupt.");
+    }
+
+    std::ofstream outFile = tracezl::openOutputFile(output_path, "output file");
+
     openzl::training::ThreadPool pool(num_threads);
     std::deque<std::future<std::string>> futures;
     const size_t max_queue_size = num_threads * 2;
@@ -61,9 +62,9 @@ void compress_trace(const std::string& trace_path, const std::string& output_pat
         size_t remaining = totalSize - processed;
         size_t toRead = std::min(remaining, chunk_size);
 
-        // Align to 64 bytes
-        if (toRead % 64 != 0 && toRead < remaining) {
-            toRead = (toRead / 64) * 64;
+        // Align to trace record boundary
+        if (toRead % kTraceRecordSize != 0 && toRead < remaining) {
+            toRead = (toRead / kTraceRecordSize) * kTraceRecordSize;
         }
 
         // Read chunk
