@@ -52,9 +52,8 @@ void GsharePredictor::reset() {
 uint8_t GsharePredictor::transformBranch(uint64_t ip, uint8_t branch_taken) {
     bool predicted = predict(ip);
     bool actual = (branch_taken != 0);
-    uint8_t residual = (actual ^ predicted) ? 1 : 0;
     update(ip, actual);
-    return residual;
+    return static_cast<uint8_t>(actual ^ predicted);
 }
 
 uint8_t GsharePredictor::inverseTransformBranch(uint64_t ip, uint8_t residual) {

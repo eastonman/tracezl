@@ -1,12 +1,7 @@
-#include <cassert>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <future>
-#include <iostream>
-#include <sstream>
-#include <stdexcept>
-#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -15,28 +10,12 @@
 #include "compressor.h"
 #include "config_wrapper.h"
 #include "frame_reader.h"
-#include "gshare_codec.h"
 #include "openzl/cpp/CCtx.hpp"
 #include "openzl/cpp/Compressor.hpp"
 #include "openzl/cpp/DCtx.hpp"
 #include "openzl/cpp/Exception.hpp"
 #include "openzl/zl_compress.h"
-
-static int testsPassed = 0;
-static int testsFailed = 0;
-
-#define TEST(name)                                                   \
-    do {                                                             \
-        std::cout << "  " << #name << "... " << std::flush;         \
-        try {                                                        \
-            test_##name();                                           \
-            std::cout << "PASS" << std::endl;                        \
-            ++testsPassed;                                           \
-        } catch (const std::exception& e) {                          \
-            std::cout << "FAIL: " << e.what() << std::endl;          \
-            ++testsFailed;                                           \
-        }                                                            \
-    } while (0)
+#include "test_helpers.h"
 
 static tracezl::GshareConfig makeConfig(uint8_t hb = 12) {
     return tracezl::defaultGshareConfig(hb);
@@ -506,8 +485,5 @@ int main() {
     TEST(config_unsupported_reset_policy);
     TEST(truncated_file_decompress_trace);
 
-    std::cout << std::endl;
-    std::cout << "Results: " << testsPassed << " passed, " << testsFailed << " failed"
-              << std::endl;
-    return testsFailed > 0 ? 1 : 0;
+    return testResult();
 }

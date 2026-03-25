@@ -43,22 +43,22 @@ void GshareSplitEncoder::encode(openzl::EncoderState& state) const {
     // Create gshare predictor with config-specified initial counter
     GsharePredictor predictor(config_.history_bits, config_.initial_counter);
 
+    // Precompute field byte offsets within the 64-byte record and element counts.
+    size_t fieldOffsets[kNumFieldTags];
+    size_t eltsPerInstr[kNumFieldTags];
+    fieldOffsets[0] = 0;
+    eltsPerInstr[0] = kFieldSchemas[0].byte_width / kFieldSchemas[0].element_width;
+    for (size_t t = 1; t < kNumFieldTags; ++t) {
+        fieldOffsets[t] = fieldOffsets[t - 1] + kFieldSchemas[t - 1].byte_width;
+        eltsPerInstr[t] = kFieldSchemas[t].byte_width / kFieldSchemas[t].element_width;
+    }
+
     // Create outputs for each field
     std::vector<openzl::OutputRef> outputs;
     outputs.reserve(kNumFieldTags);
     for (size_t t = 0; t < kNumFieldTags; ++t) {
-        size_t eltsPerInstr = kFieldSchemas[t].byte_width / kFieldSchemas[t].element_width;
-        size_t totalElts = numInstrs * eltsPerInstr;
         outputs.push_back(state.createOutput(
-            static_cast<int>(t), totalElts, kFieldSchemas[t].element_width));
-    }
-
-    // Field byte offsets within the 64-byte record (must match struct layout order).
-    // Precompute once to avoid recalculating per-instruction.
-    size_t fieldOffsets[kNumFieldTags];
-    fieldOffsets[0] = 0;
-    for (size_t t = 1; t < kNumFieldTags; ++t) {
-        fieldOffsets[t] = fieldOffsets[t - 1] + kFieldSchemas[t - 1].byte_width;
+            static_cast<int>(t), numInstrs * eltsPerInstr[t], kFieldSchemas[t].element_width));
     }
 
     for (size_t i = 0; i < numInstrs; ++i) {
@@ -72,9 +72,8 @@ void GshareSplitEncoder::encode(openzl::EncoderState& state) const {
         isBranch = recordBase[fieldOffsets[TAG_IS_BRANCH]];
         branchTaken = recordBase[fieldOffsets[TAG_BRANCH_TAKEN]];
 
-        uint8_t branchTakenValue = branchTaken;
         if (config_.enabled && isBranch) {
-            branchTakenValue = predictor.transformBranch(ip, branchTaken);
+            branchTaken = predictor.transformBranch(ip, branchTaken);
         }
 
         for (size_t t = 0; t < kNumFieldTags; ++t) {
@@ -83,7 +82,7 @@ void GshareSplitEncoder::encode(openzl::EncoderState& state) const {
             size_t dstOffset = i * byteWidth;
 
             if (t == TAG_BRANCH_TAKEN) {
-                dst[dstOffset] = branchTakenValue;
+                dst[dstOffset] = branchTaken;
             } else {
                 std::memcpy(dst + dstOffset, recordBase + fieldOffsets[t], byteWidth);
             }
@@ -91,8 +90,7 @@ void GshareSplitEncoder::encode(openzl::EncoderState& state) const {
     }
 
     for (size_t t = 0; t < kNumFieldTags; ++t) {
-        size_t eltsPerInstr = kFieldSchemas[t].byte_width / kFieldSchemas[t].element_width;
-        outputs[t].commit(numInstrs * eltsPerInstr);
+        outputs[t].commit(numInstrs * eltsPerInstr[t]);
     }
 }
 

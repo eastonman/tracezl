@@ -1,7 +1,6 @@
 #include "common.h"
 
 #include <cassert>
-#include <memory>
 #include <vector>
 
 #include "champsim_trace.h"
@@ -67,23 +66,15 @@ ZL_Report traceDispatchFn(ZL_Graph* graph, ZL_Edge* inputEdges[], size_t numInpu
     return ZL_returnSuccess();
 }
 
-static ZL_NodeID registerGshareSplitEncoder(openzl::Compressor& compressor,
-                                              const GshareConfig& config) {
-    return openzl::CustomEncoder::registerCustomEncoder(
-        compressor, std::make_shared<GshareSplitEncoder>(config));
-}
-
 ZL_GraphID registerGraph(openzl::Compressor& compressor, const GshareConfig& config) {
-    // Build 7 ACE graphs, one per field stream
     std::vector<ZL_GraphID> aceGraphs;
     for (size_t i = 0; i < kNumFieldTags; ++i) {
         aceGraphs.push_back(ZL_Compressor_buildACEGraph(compressor.get()));
     }
 
-    // Register the gshare split encoder as a custom node
-    ZL_NodeID gshareSplitNode = registerGshareSplitEncoder(compressor, config);
+    ZL_NodeID gshareSplitNode = openzl::CustomEncoder::registerCustomEncoder(
+        compressor, std::make_shared<GshareSplitEncoder>(config));
 
-    // Create a static graph: GshareSplit -> 7 ACE graphs
     return ZL_Compressor_registerStaticGraph_fromNode(
         compressor.get(), gshareSplitNode, aceGraphs.data(), aceGraphs.size());
 }
@@ -125,7 +116,8 @@ std::unique_ptr<openzl::Compressor> createCompressorFromSerialized(
     auto compressor = std::make_unique<openzl::Compressor>();
     // Register both new and legacy graphs so deserialization succeeds
     // regardless of which graph the config was trained against.
-    registerGshareSplitEncoder(*compressor, config);
+    openzl::CustomEncoder::registerCustomEncoder(
+        *compressor, std::make_shared<GshareSplitEncoder>(config));
     registerLegacyGraph(*compressor);
     compressor->deserialize(serialized);
     return compressor;

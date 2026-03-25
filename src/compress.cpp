@@ -2,7 +2,6 @@
 #include <fstream>
 #include <future>
 #include <iostream>
-#include <stdexcept>
 #include <vector>
 
 #include "champsim_trace.h"

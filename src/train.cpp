@@ -19,9 +19,8 @@ void train_compressor(const std::string& trace_path, const std::string& config_p
     std::cout << "Training compressor on " << trace_path << " with " << num_threads << " threads..."
               << std::endl;
 
-    std::ifstream sizeCheck = tracezl::openInputFile(trace_path, "trace file");
-    size_t traceSize = sizeCheck.tellg();
-    sizeCheck.close();
+    std::ifstream traceStream = tracezl::openInputFile(trace_path, "trace file");
+    size_t traceSize = traceStream.tellg();
     tracezl::validateTraceAlignment(traceSize, "Trace file");
 
     openzl::tools::io::InputSetBuilder builder(true);
@@ -29,20 +28,16 @@ void train_compressor(const std::string& trace_path, const std::string& config_p
     auto inputs = std::move(builder).build();
 
     // Load a slice of the trace for compression evaluation
-    std::ifstream traceFile = tracezl::openInputFile(trace_path, "trace file");
-    traceFile.seekg(0);
+    traceStream.seekg(0);
     size_t evalSize = std::min(traceSize, static_cast<size_t>(1024 * 1024));  // up to 1MB
     evalSize = (evalSize / kTraceRecordSize) * kTraceRecordSize;
     std::vector<char> evalData(evalSize);
-    traceFile.read(evalData.data(), evalSize);
-    traceFile.close();
+    traceStream.read(evalData.data(), evalSize);
+    traceStream.close();
 
     const std::vector<size_t> candidates = gshare_enabled
         ? std::vector<size_t>{8, 10, 12, 14, 16}
-        : std::vector<size_t>{12};  // dummy value; gshare disabled
-    if (candidates.empty()) {
-        throw std::runtime_error("history_bits candidate set is empty");
-    }
+        : std::vector<size_t>{12};  // single candidate; gshare disabled
 
     std::string bestBlob;
     size_t bestHistoryBits = 0;

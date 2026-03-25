@@ -1,7 +1,5 @@
 #pragma once
 
-#include <cstddef>
-
 #include "config_wrapper.h"
 #include "gshare_predictor.h"
 #include "openzl/cpp/CustomDecoder.hpp"
@@ -13,9 +11,6 @@ namespace tracezl {
 // Must be unique within the compressor and match between encoder and decoder.
 constexpr unsigned kGshareSplitCodecId = 100;
 constexpr const char* kGshareSplitCodecName = "!GshareSplit";
-
-// Default gshare parameters
-constexpr size_t kDefaultHistoryBits = 12;
 
 // Custom MI encoder that takes raw trace bytes, applies gshare transform
 // to branch_taken, and splits into 7 field streams for ACE compression.
