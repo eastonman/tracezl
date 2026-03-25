@@ -19,28 +19,17 @@ jobs:
             - name: Build
               run: nix build -L
 
-            - name: Test
+            - name: Unit Tests
               run: |
-                  mkdir -p test_output
-                  BIN="./result/bin/tracezl"
-                  TRACE="test/sample.trace"
-                  CONFIG="test_output/config.zlc"
-                  COMPRESSED="test_output/output.zl"
-                  DECOMPRESSED="test_output/output.trace"
+                  nix develop --command bash -c "
+                    mkdir -p build && cd build
+                    cmake ..
+                    make -j\$(nproc)
+                    ctest --output-on-failure
+                  "
 
-                  echo "Training..."
-                  $BIN train "$TRACE" "$CONFIG"
-
-                  echo "Compressing (Chunk size 10KB)..."
-                  $BIN compress "$TRACE" "$COMPRESSED" "$CONFIG" --chunk-size 10240 --threads 2
-
-                  echo "Decompressing..."
-                  $BIN decompress "$COMPRESSED" "$DECOMPRESSED" "$CONFIG" --threads 2
-
-                  echo "Comparing..."
-                  if cmp -s "$TRACE" "$DECOMPRESSED"; then
-                    echo "Success: Files match"
-                  else
-                    echo "Error: Files differ"
-                    exit 1
-                  fi
+            - name: Round-Trip Smoke Test
+              run: |
+                  nix develop --command bash -c "
+                    test/smoke_test.sh build/tracezl test/sample.trace
+                  "
