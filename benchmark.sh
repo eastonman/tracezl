@@ -205,76 +205,75 @@ is_na() {
     (( $(echo "$speed < $low_threshold" | bc -l) )) || (( $(echo "$speed > $high_threshold" | bc -l) ))
 }
 
-# ── Calibration ──────────────────────────────────────────────────────────────
-# Calibrate on a benchmark-sized subset so speeds are representative of final results.
-CALIB_SIZE=$(( SUBSET_MB * 1024 * 1024 ))
-CALIB_SIZE=$(( (CALIB_SIZE / RECORD_SIZE) * RECORD_SIZE ))
-CALIB_FILE="$WORK_DIR/calib.trace"
+# ── Per-Trace Calibration Function ────────────────────────────────────────────
+# Calibrates codec levels for a specific trace's raw subset.
+# Sets FAST_LEVEL/BALANCED_LEVEL/FAST_NA/BALANCED_NA arrays.
+calibrate_codecs() {
+    local calib_file="$1" calib_bytes="$2"
+    echo "  Calibrating codecs on this trace's ${SUBSET_MB} MB subset..." >&2
 
-echo "Preparing calibration data (${SUBSET_MB} MB, same as benchmark subset)..." >&2
-CALIB_ACTUAL=$(materialize_subset "${TRACE_FILES[0]}" "$CALIB_FILE" "$CALIB_SIZE")
-if [[ $? -ne 0 || "$CALIB_ACTUAL" -lt "$RECORD_SIZE" ]]; then
-    echo "Error: Failed to prepare calibration data from ${TRACE_FILES[0]}" >&2
-    exit 1
-fi
-echo "Calibration data: $((CALIB_ACTUAL / 1024 / 1024)) MB" >&2
+    # Reset tier arrays for this trace
+    FAST_LEVEL=() BALANCED_LEVEL=() FAST_SPEED=() BALANCED_SPEED=()
+    FAST_NA=() BALANCED_NA=()
+
+    for codec in zstd gzip xz bzip2; do
+        echo "    Calibrating $codec..." >&2
+        local best_fast_level="" best_fast_diff=999999 best_fast_speed=0
+        local best_bal_level="" best_bal_diff=999999 best_bal_speed=0
+
+        for level in ${CALIBRATE_LEVELS[$codec]}; do
+            local calib_out="$WORK_DIR/calib_${codec}.out"
+            local secs speed
+            case "$codec" in
+                zstd) secs=$(time_cmd zstd $level -o "$calib_out" "$calib_file") || continue ;;
+                gzip) secs=$(time_cmd bash -c "gzip $level -c '$calib_file' > '$calib_out'") || continue ;;
+                xz)   secs=$(time_cmd bash -c "xz $level -c '$calib_file' > '$calib_out'") || continue ;;
+                bzip2) secs=$(time_cmd bash -c "bzip2 $level -c '$calib_file' > '$calib_out'") || continue ;;
+            esac
+            if (( $(echo "$secs < 0.001" | bc -l) )); then secs="0.001"; fi
+            speed=$(throughput "$calib_bytes" "$secs")
+
+            local diff_fast abs_diff_fast diff_bal abs_diff_bal
+            diff_fast=$(echo "scale=2; $speed - $FAST_TIER" | bc)
+            abs_diff_fast=$(echo "${diff_fast#-}")
+            if (( $(echo "$abs_diff_fast < $best_fast_diff" | bc -l) )); then
+                best_fast_diff="$abs_diff_fast"
+                best_fast_level="$level"
+                best_fast_speed="$speed"
+            fi
+
+            diff_bal=$(echo "scale=2; $speed - $BALANCED_TIER" | bc)
+            abs_diff_bal=$(echo "${diff_bal#-}")
+            if (( $(echo "$abs_diff_bal < $best_bal_diff" | bc -l) )); then
+                best_bal_diff="$abs_diff_bal"
+                best_bal_level="$level"
+                best_bal_speed="$speed"
+            fi
+            rm -f "$calib_out"
+        done
+
+        if is_na "$best_fast_speed" "$FAST_TIER"; then
+            FAST_NA[$codec]=1
+            echo "      $codec: fast tier N/A (closest: ${best_fast_speed} MB/s)" >&2
+        else
+            FAST_LEVEL[$codec]="$best_fast_level"
+            FAST_SPEED[$codec]="$best_fast_speed"
+            echo "      $codec: fast tier -> $best_fast_level (${best_fast_speed} MB/s)" >&2
+        fi
+
+        if is_na "$best_bal_speed" "$BALANCED_TIER"; then
+            BALANCED_NA[$codec]=1
+            echo "      $codec: balanced tier N/A (closest: ${best_bal_speed} MB/s)" >&2
+        else
+            BALANCED_LEVEL[$codec]="$best_bal_level"
+            BALANCED_SPEED[$codec]="$best_bal_speed"
+            echo "      $codec: balanced tier -> $best_bal_level (${best_bal_speed} MB/s)" >&2
+        fi
+    done
+}
 
 declare -A FAST_LEVEL BALANCED_LEVEL FAST_SPEED BALANCED_SPEED
 declare -A FAST_NA BALANCED_NA
-
-for codec in zstd gzip xz bzip2; do
-    echo "  Calibrating $codec..." >&2
-    best_fast_level="" best_fast_diff=999999 best_fast_speed=0
-    best_bal_level="" best_bal_diff=999999 best_bal_speed=0
-
-    for level in ${CALIBRATE_LEVELS[$codec]}; do
-        calib_out="$WORK_DIR/calib_${codec}.out"
-        case "$codec" in
-            zstd) secs=$(time_cmd zstd $level -o "$calib_out" "$CALIB_FILE") || continue ;;
-            gzip) secs=$(time_cmd bash -c "gzip $level -c '$CALIB_FILE' > '$calib_out'") || continue ;;
-            xz)   secs=$(time_cmd bash -c "xz $level -c '$CALIB_FILE' > '$calib_out'") || continue ;;
-            bzip2) secs=$(time_cmd bash -c "bzip2 $level -c '$CALIB_FILE' > '$calib_out'") || continue ;;
-        esac
-        if (( $(echo "$secs < 0.001" | bc -l) )); then secs="0.001"; fi
-        speed=$(throughput "$CALIB_ACTUAL" "$secs")
-
-        diff_fast=$(echo "scale=2; $speed - $FAST_TIER" | bc)
-        abs_diff_fast=$(echo "${diff_fast#-}")
-        if (( $(echo "$abs_diff_fast < $best_fast_diff" | bc -l) )); then
-            best_fast_diff="$abs_diff_fast"
-            best_fast_level="$level"
-            best_fast_speed="$speed"
-        fi
-
-        diff_bal=$(echo "scale=2; $speed - $BALANCED_TIER" | bc)
-        abs_diff_bal=$(echo "${diff_bal#-}")
-        if (( $(echo "$abs_diff_bal < $best_bal_diff" | bc -l) )); then
-            best_bal_diff="$abs_diff_bal"
-            best_bal_level="$level"
-            best_bal_speed="$speed"
-        fi
-        rm -f "$calib_out"
-    done
-
-    # Apply N/A threshold to BOTH tiers
-    if is_na "$best_fast_speed" "$FAST_TIER"; then
-        FAST_NA[$codec]=1
-        echo "    $codec: fast tier N/A (closest speed: ${best_fast_speed} MB/s, target: ${FAST_TIER} MB/s)" >&2
-    else
-        FAST_LEVEL[$codec]="$best_fast_level"
-        FAST_SPEED[$codec]="$best_fast_speed"
-        echo "    $codec: fast tier -> level $best_fast_level (${best_fast_speed} MB/s)" >&2
-    fi
-
-    if is_na "$best_bal_speed" "$BALANCED_TIER"; then
-        BALANCED_NA[$codec]=1
-        echo "    $codec: balanced tier N/A (closest speed: ${best_bal_speed} MB/s, target: ${BALANCED_TIER} MB/s)" >&2
-    else
-        BALANCED_LEVEL[$codec]="$best_bal_level"
-        BALANCED_SPEED[$codec]="$best_bal_speed"
-        echo "    $codec: balanced tier -> level $best_bal_level (${best_bal_speed} MB/s)" >&2
-    fi
-done
 
 # ── Benchmark Execution ──────────────────────────────────────────────────────
 SUBSET_BYTES=$(( SUBSET_MB * 1024 * 1024 ))
@@ -371,15 +370,24 @@ for trace_file in "${TRACE_FILES[@]}"; do
         rm -f "$TRAIN_FILE"
     fi
 
+    # Calibrate codec levels on THIS trace's raw subset
+    calibrate_codecs "$RAW_FILE" "$actual_bytes"
+
+    # Use smaller chunk size so tracezl multi-threading is effective
+    TZL_CHUNK_SIZE=$(( 10 * 1024 * 1024 ))  # 10 MB chunks for 2 threads on 100 MB
+
     # tracezl has no compression-level knob; measure its natural speed once
-    echo "    tracezl..." >&2
+    echo "    tracezl (chunk ${TZL_CHUNK_SIZE} bytes)..." >&2
     tzl_compressed="$WORK_DIR/bench_tzl.zl"
     tzl_restored="$WORK_DIR/bench_tzl.restored"
 
-    tzl_result=$(run_codec_benchmark "tracezl" \
-        "'$TRACEZL_BIN' compress '$RAW_FILE' '$tzl_compressed' '$local_config' -t 2" \
-        "'$TRACEZL_BIN' decompress '$tzl_compressed' '$tzl_restored' '$local_config' -t 2" \
-        "$tzl_compressed" "$tzl_restored" "$RAW_FILE" "$actual_bytes")
+    if ! tzl_result=$(run_codec_benchmark "tracezl" \
+        "'$TRACEZL_BIN' compress '$RAW_FILE' '$tzl_compressed' '$local_config' -s $TZL_CHUNK_SIZE -t 2" \
+        "'$TRACEZL_BIN' decompress '$tzl_compressed' '$tzl_restored' '$local_config' -s $TZL_CHUNK_SIZE -t 2" \
+        "$tzl_compressed" "$tzl_restored" "$RAW_FILE" "$actual_bytes"); then
+        echo "Error: tracezl benchmark failed for $trace_name" >&2
+        exit 1
+    fi
 
     IFS='|' read -r tzl_ratio tzl_comp_speed tzl_decomp_speed <<< "$tzl_result"
     rm -f "$tzl_compressed" "$tzl_restored"
@@ -422,6 +430,7 @@ for trace_file in "${TRACE_FILES[@]}"; do
             codec_out="$WORK_DIR/bench_${codec}.out"
             codec_decomp="$WORK_DIR/bench_${codec}.decomp"
 
+            local result=""
             case "$codec" in
                 zstd) result=$(run_codec_benchmark "$codec" \
                     "zstd $local_level -o '$codec_out' '$RAW_FILE'" \
@@ -440,6 +449,11 @@ for trace_file in "${TRACE_FILES[@]}"; do
                     "bash -c \"bzip2 -dc '$codec_out' > '$codec_decomp'\"" \
                     "$codec_out" "$codec_decomp" "$RAW_FILE" "$actual_bytes") ;;
             esac
+
+            if [[ -z "$result" ]]; then
+                echo "Error: $codec benchmark failed for $trace_name ($tier_name tier)" >&2
+                exit 1
+            fi
 
             IFS='|' read -r c_ratio c_comp c_decomp <<< "$result"
             ALL_RESULTS+=("$trace_name|$tier_name|$codec|$local_level|$c_ratio|$c_comp|$c_decomp|")
