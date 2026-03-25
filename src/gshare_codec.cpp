@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cstring>
+#include <stdexcept>
 #include <vector>
 
 #include "champsim_trace.h"
@@ -97,6 +98,20 @@ void GshareSplitDecoder::decode(openzl::DecoderState& state) const {
 
     const size_t numInstrs = inputs[TAG_IP].numElts();
     const size_t outputSize = numInstrs * kTraceRecordSize;
+
+    // Validate all field streams have enough data before accessing them.
+    // A corrupted frame could decode substreams with mismatched lengths.
+    for (size_t t = 0; t < kNumFieldTags; ++t) {
+        size_t eltsPerInstr = kFieldSchemas[t].byte_width / kFieldSchemas[t].element_width;
+        size_t expectedElts = numInstrs * eltsPerInstr;
+        size_t actualElts = inputs[t].numElts();
+        if (actualElts < expectedElts) {
+            throw std::runtime_error(
+                "Corrupted frame: field stream " + std::to_string(t) + " has " +
+                std::to_string(actualElts) + " elements, expected " +
+                std::to_string(expectedElts));
+        }
+    }
 
     auto output = state.createOutput(0, outputSize, 1);
     auto* outBytes = reinterpret_cast<uint8_t*>(output.ptr());

@@ -22,21 +22,17 @@ std::string wrapConfig(const std::string& openzlBlob, const GshareConfig& config
 }
 
 std::string unwrapConfig(const std::string& wrappedConfig, GshareConfig& config) {
-    if (wrappedConfig.size() < kConfigHeaderSize) {
-        throw std::runtime_error(
-            "Config file too small (" + std::to_string(wrappedConfig.size()) +
-            " bytes). Expected tracezl config with at least " +
-            std::to_string(kConfigHeaderSize) + " byte header.");
+    // Legacy fallback: if the file doesn't start with the TZL magic, treat
+    // it as a plain OpenZL blob from a pre-wrapper build (gshare disabled).
+    bool hasHeader = (wrappedConfig.size() >= kConfigHeaderSize &&
+                      std::memcmp(wrappedConfig.data(), kConfigMagic, 4) == 0);
+    if (!hasHeader) {
+        config = GshareConfig{false, 12, 2, kResetPerFrame};
+        return wrappedConfig;
     }
 
     ConfigHeader header;
     std::memcpy(&header, wrappedConfig.data(), kConfigHeaderSize);
-
-    if (std::memcmp(header.magic, kConfigMagic, 4) != 0) {
-        throw std::runtime_error(
-            "Invalid config file: missing tracezl magic header. "
-            "This config was not created by the current version of tracezl.");
-    }
 
     if (header.version != kConfigVersion) {
         throw std::runtime_error(

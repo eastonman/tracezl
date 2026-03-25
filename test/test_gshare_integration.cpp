@@ -158,16 +158,17 @@ void test_config_wrapper() {
     if (unwrapped != fakeBlob) throw std::runtime_error("blob mismatch");
 }
 
-void test_config_invalid_magic() {
-    std::string badConfig = "BADxBADxBADx";
+// Legacy config fallback: non-TZL data treated as plain OpenZL blob with gshare disabled
+void test_config_legacy_fallback() {
+    std::string legacyBlob = "this_is_a_legacy_openzl_blob";
     tracezl::GshareConfig cfg;
-    try {
-        tracezl::unwrapConfig(badConfig, cfg);
-        throw std::runtime_error("Expected exception for bad magic");
-    } catch (const std::runtime_error& e) {
-        if (std::string(e.what()).find("missing tracezl magic") == std::string::npos) {
-            throw std::runtime_error("Wrong error: " + std::string(e.what()));
-        }
+    std::string blob = tracezl::unwrapConfig(legacyBlob, cfg);
+
+    if (cfg.enabled) {
+        throw std::runtime_error("Legacy config should have gshare disabled");
+    }
+    if (blob != legacyBlob) {
+        throw std::runtime_error("Legacy config should return the original blob unchanged");
     }
 }
 
@@ -278,15 +279,16 @@ void test_config_unsupported_version() {
     }
 }
 
+// Small files without TZL magic are treated as legacy configs (not errors)
 void test_config_too_small() {
     tracezl::GshareConfig cfg;
-    try {
-        tracezl::unwrapConfig("TZL", cfg);
-        throw std::runtime_error("Expected exception");
-    } catch (const std::runtime_error& e) {
-        if (std::string(e.what()).find("too small") == std::string::npos) {
-            throw std::runtime_error("Wrong error: " + std::string(e.what()));
-        }
+    // 3 bytes: treated as legacy (no magic match)
+    std::string blob = tracezl::unwrapConfig("TZL", cfg);
+    if (cfg.enabled) {
+        throw std::runtime_error("Small legacy config should have gshare disabled");
+    }
+    if (blob != "TZL") {
+        throw std::runtime_error("Small legacy config should return original blob");
     }
 }
 
@@ -491,7 +493,7 @@ int main() {
     TEST(identical_chunks_identical_output);
     TEST(non_branch_preserved);
     TEST(config_wrapper);
-    TEST(config_invalid_magic);
+    TEST(config_legacy_fallback);
     TEST(roundtrip_different_history_bits);
     TEST(concatenated_frame_decode);
     TEST(multithread_determinism);
