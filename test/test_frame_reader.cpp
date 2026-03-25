@@ -30,9 +30,10 @@ static std::vector<char> makeTraceBuffer(size_t numInstrs) {
 // Helper: compress a trace buffer into a single OpenZL frame
 static std::string compressTraceBuffer(const std::vector<char>& traceData) {
     openzl::Compressor compressor;
-    tracezl::registerGraph(compressor);
+    ZL_GraphID startGraph = tracezl::registerGraph(compressor);
+    openzl::unwrap(ZL_Compressor_selectStartingGraphID(compressor.get(), startGraph),
+                   "Failed to select starting graph in test");
 
-    // Train on this data to produce a valid compressor
     openzl::CCtx cctx;
     cctx.refCompressor(compressor);
     cctx.setParameter(openzl::CParam::FormatVersion, ZL_MAX_FORMAT_VERSION);

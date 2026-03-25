@@ -68,10 +68,10 @@ if [[ ${#MISSING_TOOLS[@]} -gt 0 ]]; then
 fi
 
 if [[ -z "$TRACEZL_BIN" ]]; then
-    if [[ -x "build/tracezl" ]]; then
-        TRACEZL_BIN="build/tracezl"
-    elif [[ -x "result/bin/tracezl" ]]; then
+    if [[ -x "result/bin/tracezl" ]]; then
         TRACEZL_BIN="result/bin/tracezl"
+    elif [[ -x "build/tracezl" ]]; then
+        TRACEZL_BIN="build/tracezl"
     else
         echo "Error: tracezl binary not found. Build first or use --tracezl-bin." >&2
         exit 1
