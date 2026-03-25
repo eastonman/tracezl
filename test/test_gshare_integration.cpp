@@ -428,7 +428,7 @@ void test_truncated_file_decompress_trace() {
     // Compress with small chunk size to produce multiple frames
     compress_trace(tracePath, compressedPath, configPath, 10240, 1);
 
-    // Read compressed file, truncate to ~60% (mid-frame), write truncated version
+    // Read compressed file and scan actual frame boundaries
     {
         std::ifstream cf(compressedPath, std::ios::binary | std::ios::ate);
         size_t fullSize = cf.tellg();
@@ -436,7 +436,34 @@ void test_truncated_file_decompress_trace() {
         std::vector<char> data(fullSize);
         cf.read(data.data(), fullSize);
 
-        size_t truncateAt = fullSize * 6 / 10;  // ~60% — should land mid-frame
+        // Enumerate frame boundaries using probeFrameBoundary
+        std::vector<size_t> frameBoundaries;
+        frameBoundaries.push_back(0);
+        size_t pos = 0;
+        while (pos < fullSize) {
+            auto probe = tracezl::probeFrameBoundary(data.data() + pos, fullSize - pos);
+            if (probe.status != tracezl::FrameProbeResult::kOk) break;
+            pos += probe.compressed_size;
+            frameBoundaries.push_back(pos);
+        }
+
+        if (frameBoundaries.size() < 3) {
+            throw std::runtime_error(
+                "Expected at least 2 complete frames, found " +
+                std::to_string(frameBoundaries.size() - 1));
+        }
+
+        // Choose truncation point strictly inside the last complete frame:
+        // halfway between the start of the last frame and its end
+        size_t lastFrameStart = frameBoundaries[frameBoundaries.size() - 2];
+        size_t lastFrameEnd = frameBoundaries[frameBoundaries.size() - 1];
+        size_t truncateAt = lastFrameStart + (lastFrameEnd - lastFrameStart) / 2;
+
+        // Verify the truncation point is strictly inside the frame
+        if (truncateAt <= lastFrameStart || truncateAt >= lastFrameEnd) {
+            throw std::runtime_error("Truncation offset not strictly inside a frame");
+        }
+
         std::ofstream tf(truncatedPath, std::ios::binary);
         tf.write(data.data(), truncateAt);
     }
