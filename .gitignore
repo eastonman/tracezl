@@ -38,5 +38,16 @@ openzl.tar.gz
 .cache/clangd
 compile_commands.json
 
+# Benchmark runtime logs
+bench_stderr.log
+bench_input/
+
 # Nix
 .direnv/
+
+# AI related
+draft.md
+draft-*.md
+plan.md
+plan-*.md
+.humanize
