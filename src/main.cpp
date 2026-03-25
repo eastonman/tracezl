@@ -39,16 +39,18 @@ int main(int argc, char** argv) {
     if (num_threads == 0) num_threads = 4;
 
     // Train
+    bool no_gshare = false;
     auto train = app.add_subcommand("train", "Train the compressor model");
     train->add_option("trace_file", trace_path, "Path to the input trace file")->required();
     train->add_option("output_config", config_path, "Path to save the output configuration")
         ->required();
     train->add_option("-t,--threads", num_threads,
                       "Number of threads to use (default: hardware concurrency)");
+    train->add_flag("--no-gshare", no_gshare, "Disable gshare branch predictor (baseline mode)");
     train->callback([&]() {
         try {
             validateThreads(num_threads);
-            train_compressor(trace_path, config_path, num_threads);
+            train_compressor(trace_path, config_path, num_threads, !no_gshare);
         } catch (const std::exception& e) {
             std::cerr << "Error: " << e.what() << "\n";
             exit(1);

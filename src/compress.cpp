@@ -22,7 +22,7 @@ void compress_trace(const std::string& trace_path, const std::string& output_pat
     std::string configData = tracezl::loadBinaryFile(config_path, "config file");
     tracezl::GshareConfig gshareCfg;
     std::string openzlBlob = tracezl::unwrapConfig(configData, gshareCfg);
-    auto compressor = tracezl::createCompressorFromSerialized(openzlBlob, gshareCfg.history_bits);
+    auto compressor = tracezl::createCompressorFromSerialized(openzlBlob, gshareCfg);
     compressor->setParameter(openzl::CParam::FormatVersion, ZL_MAX_FORMAT_VERSION);
 
     std::ifstream inFile = tracezl::openInputFile(trace_path, "trace file");

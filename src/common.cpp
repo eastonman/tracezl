@@ -67,12 +67,13 @@ ZL_Report traceDispatchFn(ZL_Graph* graph, ZL_Edge* inputEdges[], size_t numInpu
     return ZL_returnSuccess();
 }
 
-static ZL_NodeID registerGshareSplitEncoder(openzl::Compressor& compressor, size_t history_bits) {
+static ZL_NodeID registerGshareSplitEncoder(openzl::Compressor& compressor,
+                                              const GshareConfig& config) {
     return openzl::CustomEncoder::registerCustomEncoder(
-        compressor, std::make_shared<GshareSplitEncoder>(history_bits));
+        compressor, std::make_shared<GshareSplitEncoder>(config));
 }
 
-ZL_GraphID registerGraph(openzl::Compressor& compressor, size_t history_bits) {
+ZL_GraphID registerGraph(openzl::Compressor& compressor, const GshareConfig& config) {
     // Build 7 ACE graphs, one per field stream
     std::vector<ZL_GraphID> aceGraphs;
     for (size_t i = 0; i < kNumFieldTags; ++i) {
@@ -80,23 +81,22 @@ ZL_GraphID registerGraph(openzl::Compressor& compressor, size_t history_bits) {
     }
 
     // Register the gshare split encoder as a custom node
-    ZL_NodeID gshareSplitNode = registerGshareSplitEncoder(compressor, history_bits);
+    ZL_NodeID gshareSplitNode = registerGshareSplitEncoder(compressor, config);
 
     // Create a static graph: GshareSplit -> 7 ACE graphs
     return ZL_Compressor_registerStaticGraph_fromNode(
         compressor.get(), gshareSplitNode, aceGraphs.data(), aceGraphs.size());
 }
 
-void registerGshareDecoder(openzl::DCtx& dctx, size_t history_bits) {
+void registerGshareDecoder(openzl::DCtx& dctx, const GshareConfig& config) {
     dctx.registerCustomDecoder(
-        std::make_shared<GshareSplitDecoder>(history_bits));
+        std::make_shared<GshareSplitDecoder>(config));
 }
 
 std::unique_ptr<openzl::Compressor> createCompressorFromSerialized(
-    openzl::poly::string_view serialized, size_t history_bits) {
+    openzl::poly::string_view serialized, const GshareConfig& config) {
     auto compressor = std::make_unique<openzl::Compressor>();
-    // Must register the custom encoder before deserializing
-    registerGshareSplitEncoder(*compressor, history_bits);
+    registerGshareSplitEncoder(*compressor, config);
     compressor->deserialize(serialized);
     return compressor;
 }

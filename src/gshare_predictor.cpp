@@ -1,18 +1,24 @@
 #include "gshare_predictor.h"
 
 #include <sstream>
+#include <stdexcept>
 
 namespace tracezl {
 
-GsharePredictor::GsharePredictor(size_t history_bits) : history_bits_(history_bits), ghr_(0) {
+GsharePredictor::GsharePredictor(size_t history_bits, uint8_t initial_counter)
+    : history_bits_(history_bits), initial_counter_(initial_counter), ghr_(0) {
     if (history_bits < kMinHistoryBits || history_bits > kMaxHistoryBits) {
         std::ostringstream oss;
         oss << "history_bits must be between " << kMinHistoryBits << " and " << kMaxHistoryBits
             << ", got " << history_bits;
         throw std::invalid_argument(oss.str());
     }
+    if (initial_counter > kMaxCounter) {
+        throw std::invalid_argument(
+            "initial_counter must be 0-3, got " + std::to_string(initial_counter));
+    }
     index_mask_ = (static_cast<uint64_t>(1) << history_bits) - 1;
-    pht_.assign(static_cast<size_t>(1) << history_bits, kInitialCounter);
+    pht_.assign(static_cast<size_t>(1) << history_bits, initial_counter_);
 }
 
 size_t GsharePredictor::computeIndex(uint64_t ip) const {
@@ -35,19 +41,18 @@ void GsharePredictor::update(uint64_t ip, bool taken) {
             --pht_[idx];
         }
     }
-    // Shift GHR and insert actual outcome as LSB
     ghr_ = ((ghr_ << 1) | (taken ? 1 : 0)) & index_mask_;
 }
 
 void GsharePredictor::reset() {
     ghr_ = 0;
-    std::fill(pht_.begin(), pht_.end(), kInitialCounter);
+    std::fill(pht_.begin(), pht_.end(), initial_counter_);
 }
 
 uint8_t GsharePredictor::transformBranch(uint64_t ip, uint8_t branch_taken) {
     bool predicted = predict(ip);
     bool actual = (branch_taken != 0);
-    uint8_t residual = actual ^ predicted ? 1 : 0;
+    uint8_t residual = (actual ^ predicted) ? 1 : 0;
     update(ip, actual);
     return residual;
 }

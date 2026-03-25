@@ -11,12 +11,13 @@ namespace tracezl {
 // Pattern History Table of 2-bit saturating counters.
 class GsharePredictor {
 public:
-    static constexpr uint8_t kInitialCounter = 2;  // weakly taken
+    static constexpr uint8_t kDefaultInitialCounter = 2;  // weakly taken
     static constexpr uint8_t kMaxCounter = 3;
     static constexpr size_t kMinHistoryBits = 1;
     static constexpr size_t kMaxHistoryBits = 20;
 
-    explicit GsharePredictor(size_t history_bits);
+    explicit GsharePredictor(size_t history_bits,
+                             uint8_t initial_counter = kDefaultInitialCounter);
 
     // Predict branch outcome for the given instruction pointer.
     // Returns true if predicted taken, false if predicted not-taken.
@@ -45,6 +46,7 @@ private:
     size_t computeIndex(uint64_t ip) const;
 
     size_t history_bits_;
+    uint8_t initial_counter_;
     uint64_t index_mask_;
     uint64_t ghr_;                  // Global History Register
     std::vector<uint8_t> pht_;      // Pattern History Table (2-bit counters)

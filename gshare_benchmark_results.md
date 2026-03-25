@@ -1,35 +1,40 @@
-# Gshare Branch Predictor Benchmark Results
+# Baseline vs Gshare Branch Predictor Benchmark Results
 
 ## Configuration
 
 - Trace: 401.bzip2-7B (DPC3 SPEC CPU)
-- Subset size: 1,523,712 bytes (23,808 instructions)
-- Training: grid search over history_bits {8, 10, 12, 14, 16}
-- Selected: history_bits=12
+- Subset size: 385,024 bytes (6,016 instructions)
+- Baseline: tracezl with gshare disabled (field-stream ACE only)
+- Gshare: tracezl with gshare branch predictor enabled (grid search selected history_bits=8)
 - Threads: 1 (single-threaded for consistent measurement)
 
 ## Results
 
-| Codec | Ratio | Compressed Size | Notes |
-|-------|-------|-----------------|-------|
-| **tracezl (gshare)** | **444.2x** | 3,430 bytes | Custom MI codec with gshare prediction residuals |
-| xz -6 | 294.2x | 5,180 bytes | Generic compressor |
-| zstd -9 | 199.8x | 7,626 bytes | Generic compressor |
-| gzip -9 | 49.4x | 30,841 bytes | Generic compressor |
+| Mode | Ratio | Compressed Size | Compress MB/s | Decompress MB/s | Training Time |
+|------|-------|-----------------|---------------|-----------------|---------------|
+| **baseline** | 209.25x | 1,840 bytes | 27.2 | 37.5 | 37s |
+| **gshare** | **253.97x** | **1,516 bytes** | 21.4 | 37.5 | 193s |
 
-## Performance
+## Analysis
 
-| Metric | Value |
-|--------|-------|
-| Compress speed | 66.6 MB/s |
-| Decompress speed | 100.0 MB/s |
-| Training time | 248s (grid search over 5 candidates) |
-| Round-trip | PASS (byte-for-byte match) |
+- Gshare improves compression ratio by **21%** over the baseline (253.97x vs 209.25x)
+- Compressed size reduced by **18%** (1,516 vs 1,840 bytes)
+- Compression throughput is slightly lower due to gshare prediction overhead
+- Decompression throughput is unchanged
+- Training takes longer due to grid search over 5 history_bits candidates
+
+## Round-trip Verification
+
+Both baseline and gshare modes produce byte-identical output after compress + decompress (PASS).
 
 ## Methodology
 
-- tracezl uses a gshare branch predictor to transform branch_taken values into
-  prediction residuals before ACE compression, reducing branch-field entropy
-- The predictor resets at each compressed frame boundary for chunk-parallel independence
-- Generic codecs compress the raw trace bytes without field-stream awareness
-- All measurements on the same hardware and trace subset
+- Baseline mode uses `--no-gshare` flag, which sets `enabled=false` in the config
+  wrapper. The custom codec still splits records into field streams but skips the
+  gshare prediction transform on branch_taken values.
+- Gshare mode applies the gshare branch predictor to transform branch_taken values
+  into prediction residuals before ACE compression, reducing branch-field entropy.
+- Grid search evaluates history_bits candidates {8, 10, 12, 14, 16} by actual
+  compression ratio on a 1MB evaluation slice, selecting the best Pareto frontier
+  candidate across all runs.
+- Both modes use identical trace subsets and measurement methodology.

@@ -3,6 +3,7 @@
 #include <memory>
 
 #include "champsim_trace.h"
+#include "config_wrapper.h"
 #include "openzl/cpp/Compressor.hpp"
 #include "openzl/cpp/DCtx.hpp"
 #include "openzl/zl_graph_api.h"
@@ -25,11 +26,11 @@ static_assert(TAG_SOURCE_MEM + 1 == kNumFieldTags,
 
 // Graph registration and dispatch
 ZL_Report traceDispatchFn(ZL_Graph* graph, ZL_Edge* inputEdges[], size_t numInputs) noexcept;
-ZL_GraphID registerGraph(openzl::Compressor& compressor, size_t history_bits = 12);
+ZL_GraphID registerGraph(openzl::Compressor& compressor, const GshareConfig& config);
 std::unique_ptr<openzl::Compressor> createCompressorFromSerialized(
-    openzl::poly::string_view serialized, size_t history_bits = 12);
+    openzl::poly::string_view serialized, const GshareConfig& config);
 
 // Register the gshare decoder on a DCtx (required before decompression)
-void registerGshareDecoder(openzl::DCtx& dctx, size_t history_bits = 12);
+void registerGshareDecoder(openzl::DCtx& dctx, const GshareConfig& config);
 
 }  // namespace tracezl
