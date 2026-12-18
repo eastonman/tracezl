@@ -1,7 +1,6 @@
 #pragma once
 
 #include "config_wrapper.h"
-#include "gshare_predictor.h"
 #include "openzl/cpp/CustomDecoder.hpp"
 #include "openzl/cpp/CustomEncoder.hpp"
 
@@ -25,17 +24,14 @@ private:
     GshareConfig config_;
 };
 
-// Matching MI decoder that takes 7 decoded field streams, applies inverse
-// gshare transform, and reassembles into raw trace bytes.
+// Matching MI decoder that takes 7 decoded field streams, reads the per-frame
+// codec header, applies inverse gshare transform, and reassembles raw trace bytes.
 class GshareSplitDecoder : public openzl::CustomDecoder {
 public:
-    explicit GshareSplitDecoder(const GshareConfig& config);
+    GshareSplitDecoder() = default;
 
     openzl::MultiInputCodecDescription multiInputDescription() const override;
     void decode(openzl::DecoderState& state) const override;
-
-private:
-    GshareConfig config_;
 };
 
 }  // namespace tracezl

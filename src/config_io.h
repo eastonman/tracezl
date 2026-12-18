@@ -14,10 +14,19 @@ inline std::string loadBinaryFile(const std::string& path, const std::string& de
     if (!file) {
         throw std::runtime_error("Cannot open " + description + ": " + path);
     }
-    size_t size = file.tellg();
-    file.seekg(0);
+    const std::streampos endPos = file.tellg();
+    if (endPos < 0) {
+        throw std::runtime_error("Cannot determine size of " + description + ": " + path);
+    }
+    const size_t size = static_cast<size_t>(endPos);
+    file.seekg(0, std::ios::beg);
     std::string data(size, '\0');
-    file.read(&data[0], size);
+    if (size > 0) {
+        file.read(&data[0], static_cast<std::streamsize>(size));
+        if (!file || static_cast<size_t>(file.gcount()) != size) {
+            throw std::runtime_error("Failed to read " + description + ": " + path);
+        }
+    }
     return data;
 }
 
@@ -29,7 +38,8 @@ inline void validateTraceAlignment(size_t fileSize, const std::string& context) 
     if (fileSize % kTraceRecordSize != 0) {
         throw std::runtime_error(context + ": file size (" + std::to_string(fileSize) +
                                  " bytes) is not a multiple of the record size (" +
-                                 std::to_string(kTraceRecordSize) + " bytes). File may be corrupt.");
+                                 std::to_string(kTraceRecordSize) +
+                                 " bytes). File may be corrupt.");
     }
 }
 

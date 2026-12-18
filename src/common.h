@@ -25,12 +25,12 @@ static_assert(TAG_SOURCE_MEM + 1 == kNumFieldTags,
               "FieldTag enum must have exactly kNumFieldTags entries");
 
 // Graph registration and dispatch
-ZL_Report traceDispatchFn(ZL_Graph* graph, ZL_Edge* inputEdges[], size_t numInputs) noexcept;
 ZL_GraphID registerGraph(openzl::Compressor& compressor, const GshareConfig& config);
 std::unique_ptr<openzl::Compressor> createCompressorFromSerialized(
-    openzl::poly::string_view serialized, const GshareConfig& config);
+    openzl::poly::string_view serialized, const GshareConfig& config,
+    openzl::poly::string_view fatBundle = {});
 
 // Register the gshare decoder on a DCtx (required before decompression)
-void registerGshareDecoder(openzl::DCtx& dctx, const GshareConfig& config);
+void registerGshareDecoder(openzl::DCtx& dctx);
 
 }  // namespace tracezl

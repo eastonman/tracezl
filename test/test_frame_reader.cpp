@@ -41,8 +41,8 @@ static std::string compressTraceBuffer(const std::vector<char>& traceData) {
 
     size_t bound = ZL_compressBound(traceData.size());
     std::string compressed(bound, '\0');
-    ZL_Report res = ZL_CCtx_compress(cctx.get(), compressed.data(), bound, traceData.data(),
-                                     traceData.size());
+    ZL_Report res =
+        ZL_CCtx_compress(cctx.get(), compressed.data(), bound, traceData.data(), traceData.size());
     size_t cSize = cctx.unwrap(res, "Test compression failed");
     compressed.resize(cSize);
     return compressed;
@@ -105,8 +105,8 @@ void testConcatenatedFrames() {
     assert(result1.compressed_size == frame1.size());
 
     // Probe second frame at offset
-    auto result2 =
-        tracezl::probeFrameBoundary(combined.data() + frame1.size(), combined.size() - frame1.size());
+    auto result2 = tracezl::probeFrameBoundary(combined.data() + frame1.size(),
+                                               combined.size() - frame1.size());
     assert(result2.status == tracezl::FrameProbeResult::kOk);
     assert(result2.compressed_size == frame2.size());
 

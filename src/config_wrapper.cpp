@@ -5,64 +5,83 @@
 
 namespace tracezl {
 
-std::string wrapConfig(const std::string& openzlBlob, const GshareConfig& config) {
-    ConfigHeader header;
-    std::memset(&header, 0, sizeof(header));
-    std::memcpy(header.magic, kConfigMagic, 4);
-    header.version = kConfigVersion;
-    header.flags = config.enabled ? kGshareEnabledFlag : 0;
-    header.history_bits = config.history_bits;
-    header.initial_counter = config.initial_counter;
-    header.reset_policy = config.reset_policy;
+namespace {
 
-    std::string result(kConfigHeaderSize + openzlBlob.size(), '\0');
-    std::memcpy(&result[0], &header, kConfigHeaderSize);
-    std::memcpy(&result[kConfigHeaderSize], openzlBlob.data(), openzlBlob.size());
+void writeU8(std::string& out, uint8_t value) { out.push_back(static_cast<char>(value)); }
+
+void writeU16LE(std::string& out, uint16_t value) {
+    out.push_back(static_cast<char>(value & 0xFFu));
+    out.push_back(static_cast<char>((value >> 8) & 0xFFu));
+}
+
+uint8_t readU8(const std::string& in, size_t offset) { return static_cast<uint8_t>(in[offset]); }
+
+uint16_t readU16LE(const std::string& in, size_t offset) {
+    uint16_t lo = static_cast<uint8_t>(in[offset]);
+    uint16_t hi = static_cast<uint8_t>(in[offset + 1]);
+    return static_cast<uint16_t>(lo | (hi << 8));
+}
+
+}  // namespace
+
+std::string wrapConfig(const std::string& openzlBlob, const GshareConfig& config) {
+    std::string result;
+    result.reserve(kConfigHeaderSize + openzlBlob.size());
+
+    result.append(kConfigMagic, 4);
+    writeU16LE(result, kConfigVersion);
+    writeU8(result, config.enabled ? kGshareEnabledFlag : 0);
+    writeU8(result, config.history_bits);
+    writeU8(result, config.initial_counter);
+    writeU8(result, config.reset_policy);
+    writeU8(result, 0);
+    writeU8(result, 0);
+
+    result.append(openzlBlob);
     return result;
 }
 
 std::string unwrapConfig(const std::string& wrappedConfig, GshareConfig& config) {
-    // Legacy fallback: if the file doesn't start with the TZL magic, treat
-    // it as a plain OpenZL blob from a pre-wrapper build (gshare disabled).
-    bool hasHeader = (wrappedConfig.size() >= kConfigHeaderSize &&
-                      std::memcmp(wrappedConfig.data(), kConfigMagic, 4) == 0);
-    if (!hasHeader) {
-        config = GshareConfig{false, 12, 2, kResetPerFrame, true};
-        return wrappedConfig;
+    if (wrappedConfig.size() < kConfigHeaderSize) {
+        throw std::runtime_error("Config file is too small to contain a valid tracezl header.");
     }
 
-    ConfigHeader header;
-    std::memcpy(&header, wrappedConfig.data(), kConfigHeaderSize);
-
-    if (header.version != kConfigVersion) {
+    if (std::memcmp(wrappedConfig.data(), kConfigMagic, 4) != 0) {
         throw std::runtime_error(
-            "Unsupported config version " + std::to_string(header.version) +
-            ". Expected version " + std::to_string(kConfigVersion) + ".");
+            "Invalid config magic. Expected tracezl wrapper header; pre-wrapper configs are not "
+            "supported.");
     }
 
-    if (header.history_bits < 1 || header.history_bits > 20) {
-        throw std::runtime_error(
-            "Invalid history_bits " + std::to_string(header.history_bits) +
-            " in config. Expected 1-20.");
+    uint16_t version = readU16LE(wrappedConfig, 4);
+    if (version != kConfigVersion) {
+        throw std::runtime_error("Unsupported config version " + std::to_string(version) +
+                                 ". Expected version " + std::to_string(kConfigVersion) + ".");
     }
 
-    if (header.initial_counter > 3) {
-        throw std::runtime_error(
-            "Invalid initial_counter " + std::to_string(header.initial_counter) +
-            " in config. Expected 0-3.");
+    uint8_t flags = readU8(wrappedConfig, 6);
+    uint8_t history_bits = readU8(wrappedConfig, 7);
+    uint8_t initial_counter = readU8(wrappedConfig, 8);
+    uint8_t reset_policy = readU8(wrappedConfig, 9);
+
+    if (history_bits < 1 || history_bits > 20) {
+        throw std::runtime_error("Invalid history_bits " + std::to_string(history_bits) +
+                                 " in config. Expected 1-20.");
     }
 
-    if (header.reset_policy != kResetPerFrame) {
-        throw std::runtime_error(
-            "Unsupported reset_policy " + std::to_string(header.reset_policy) +
-            " in config. Only per-frame reset (0) is supported.");
+    if (initial_counter > 3) {
+        throw std::runtime_error("Invalid initial_counter " + std::to_string(initial_counter) +
+                                 " in config. Expected 0-3.");
     }
 
-    config.enabled = (header.flags & kGshareEnabledFlag) != 0;
-    config.history_bits = header.history_bits;
-    config.initial_counter = header.initial_counter;
-    config.reset_policy = header.reset_policy;
-    config.legacy = false;
+    if (reset_policy != kResetPerFrame) {
+        throw std::runtime_error("Unsupported reset_policy " + std::to_string(reset_policy) +
+                                 " in config. Only per-frame reset (0) is supported.");
+    }
+
+    config.enabled = (flags & kGshareEnabledFlag) != 0;
+    config.history_bits = history_bits;
+    config.initial_counter = initial_counter;
+    config.reset_policy = reset_policy;
 
     return wrappedConfig.substr(kConfigHeaderSize);
 }

@@ -8,9 +8,9 @@ namespace tracezl {
 // Result of probing a compressed frame in a buffer.
 struct FrameProbeResult {
     enum Status {
-        kOk,              // Frame found, compressed_size is valid
-        kNeedMoreData,    // Buffer too small to determine frame boundary
-        kCorrupt,         // Data is corrupt (not a valid frame header)
+        kOk,            // Frame found, compressed_size is valid
+        kNeedMoreData,  // Buffer too small to determine frame boundary
+        kCorrupt,       // Data is corrupt (not a valid frame header)
     };
 
     Status status;

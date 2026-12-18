@@ -1,180 +1,287 @@
+#include <cerrno>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <deque>
 #include <fstream>
 #include <future>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
 #include <vector>
 
+#if defined(_WIN32)
+#include <fcntl.h>
+#include <io.h>
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
+
+#include "champsim_trace.h"
 #include "common.h"
 #include "compressor.h"
-#include "config_io.h"
 #include "config_wrapper.h"
-#include "frame_reader.h"
+#include "container.h"
 #include "openzl/cpp/DCtx.hpp"
 #include "openzl/zl_decompress.h"
-#include "tools/training/utils/thread_pool.h"
+#include "worker_pool.h"
 
 namespace {
 
-constexpr size_t kReadBlockSize = 64 * 1024;
-constexpr size_t kLargeReadSize = 1024 * 1024;
+std::string tempPathFor(const std::string& path) {
+#if defined(_WIN32)
+    const int pid = _getpid();
+#else
+    const int pid = static_cast<int>(::getpid());
+#endif
+    return path + ".tmp." + std::to_string(pid);
+}
 
-// Compact the buffer by erasing already-consumed bytes at the front.
-void compactBuffer(std::vector<char>& buffer, size_t& pos) {
-    if (pos > 0) {
-        buffer.erase(buffer.begin(), buffer.begin() + pos);
-        pos = 0;
+class InputTarget {
+public:
+    explicit InputTarget(const std::string& path) {
+        if (path == "-") {
+            stream_ = &std::cin;
+#if defined(_WIN32)
+            _setmode(_fileno(stdin), _O_BINARY);
+#endif
+            return;
+        }
+        file_.open(path, std::ios::binary);
+        if (!file_) {
+            throw std::runtime_error("Cannot open compressed file: " + path);
+        }
+        stream_ = &file_;
     }
-}
 
-// Read more data from the stream into the buffer. Returns bytes actually read.
-size_t readIntoBuffer(std::ifstream& stream, std::vector<char>& buffer, size_t amount) {
-    size_t currentSize = buffer.size();
-    buffer.resize(currentSize + amount);
-    stream.read(buffer.data() + currentSize, amount);
-    size_t bytesRead = stream.gcount();
-    buffer.resize(currentSize + bytesRead);
-    return bytesRead;
-}
+    InputTarget(const InputTarget&) = delete;
+    InputTarget& operator=(const InputTarget&) = delete;
 
-// Ensure the buffer has at least `needed` bytes available starting at `pos`.
-// Reads from `stream` as necessary. Returns true if enough data is available.
-bool ensureBufferData(std::ifstream& stream, std::vector<char>& buffer, size_t& pos,
-                      size_t needed) {
-    while (buffer.size() - pos < needed) {
-        if (stream.eof()) return false;
-        compactBuffer(buffer, pos);
-        size_t toRead = std::max(needed - buffer.size(), kLargeReadSize);
-        if (readIntoBuffer(stream, buffer, toRead) == 0) return false;
+    std::istream& stream() noexcept { return *stream_; }
+
+private:
+    std::ifstream file_;
+    std::istream* stream_ = nullptr;
+};
+
+class OutputTarget {
+public:
+    explicit OutputTarget(const std::string& path) {
+        if (path == "-") {
+            is_stdout_ = true;
+            stream_ = &std::cout;
+#if defined(_WIN32)
+            _setmode(_fileno(stdout), _O_BINARY);
+#endif
+            return;
+        }
+        final_path_ = path;
+        temp_path_ = tempPathFor(path);
+        file_.open(temp_path_, std::ios::binary | std::ios::trunc);
+        if (!file_) {
+            throw std::runtime_error("Cannot open output file: " + temp_path_);
+        }
+        stream_ = &file_;
     }
-    return true;
-}
+
+    OutputTarget(const OutputTarget&) = delete;
+    OutputTarget& operator=(const OutputTarget&) = delete;
+
+    ~OutputTarget() {
+        if (!committed_ && !temp_path_.empty()) {
+            file_.close();
+            std::remove(temp_path_.c_str());
+        }
+    }
+
+    bool isStdout() const noexcept { return is_stdout_; }
+
+    void write(const char* data, std::size_t size) {
+        if (size == 0) {
+            return;
+        }
+        errno = 0;
+        stream_->write(data, static_cast<std::streamsize>(size));
+        if (!*stream_) {
+            failWrite();
+        }
+        if (is_stdout_) {
+            errno = 0;
+            stream_->flush();
+            if (!*stream_) {
+                failWrite();
+            }
+        }
+    }
+
+    void commit() {
+        if (is_stdout_) {
+            errno = 0;
+            std::cout.flush();
+            if (!std::cout) {
+                failWrite();
+            }
+            committed_ = true;
+            return;
+        }
+        file_.flush();
+        if (!file_) {
+            throw std::runtime_error("Failed flushing output file: " + temp_path_);
+        }
+        file_.close();
+        if (file_.fail()) {
+            throw std::runtime_error("Failed closing output file: " + temp_path_);
+        }
+        if (std::rename(temp_path_.c_str(), final_path_.c_str()) != 0) {
+            throw std::runtime_error("Failed to replace output file '" + final_path_ +
+                                     "': " + std::strerror(errno));
+        }
+        committed_ = true;
+    }
+
+private:
+    [[noreturn]] void failWrite() {
+        const int err = errno;
+#if defined(EPIPE)
+        if (err == EPIPE) {
+            throw std::system_error(std::make_error_code(std::errc::broken_pipe),
+                                    "stdout pipe closed");
+        }
+#endif
+        std::string message = "Failed writing output";
+        if (err != 0) {
+            message += ": ";
+            message += std::strerror(err);
+        }
+        throw std::runtime_error(message);
+    }
+
+    std::string final_path_;
+    std::string temp_path_;
+    std::ofstream file_;
+    std::ostream* stream_ = nullptr;
+    bool is_stdout_ = false;
+    bool committed_ = false;
+};
+
+struct DecompressWorkerState {
+    std::unique_ptr<openzl::DCtx> dctx;
+
+    DecompressWorkerState() : dctx(std::make_unique<openzl::DCtx>()) {
+        tracezl::registerGshareDecoder(*dctx);
+    }
+
+    DecompressWorkerState(DecompressWorkerState&&) noexcept = default;
+    DecompressWorkerState& operator=(DecompressWorkerState&&) noexcept = default;
+    DecompressWorkerState(const DecompressWorkerState&) = delete;
+    DecompressWorkerState& operator=(const DecompressWorkerState&) = delete;
+};
 
 }  // namespace
 
 void decompress_trace(const std::string& compressed_path, const std::string& output_path,
-                      const std::string& config_path, size_t chunk_size, size_t num_threads) {
-    std::cout << "Decompressing " << compressed_path << " to " << output_path << " with "
-              << num_threads << " threads..." << std::endl;
-
-    std::string configData = tracezl::loadBinaryFile(config_path, "config file");
-    tracezl::GshareConfig gshareCfg;
-    std::string openzlBlob = tracezl::unwrapConfig(configData, gshareCfg);
-    auto compressor = tracezl::createCompressorFromSerialized(openzlBlob, gshareCfg);
-
-    std::ifstream compFile = tracezl::openInputFile(compressed_path, "compressed file");
-    size_t compFileSize = compFile.tellg();
-    compFile.seekg(0);
-
-    // Read and verify config fingerprint prefix (only present in new-format compressed files).
-    // Legacy compressed files (produced before the fingerprint was added) start directly
-    // with OpenZL frames and have no prefix. Skip the check for legacy configs.
-    if (!gshareCfg.legacy && compFileSize >= tracezl::kCompressedPrefixSize) {
-        uint32_t storedFp;
-        compFile.read(reinterpret_cast<char*>(&storedFp), sizeof(storedFp));
-        uint32_t expectedFp = tracezl::configFingerprint(configData);
-        if (storedFp != expectedFp) {
-            throw std::runtime_error(
-                "Config mismatch: the compressed file was created with different gshare "
-                "settings than the provided config file. Please use the same config that "
-                "was used for compression.");
-        }
-        compFileSize -= tracezl::kCompressedPrefixSize;
-        if (compFileSize == 0) {
-            throw std::runtime_error(
-                "Compressed file contains only a config fingerprint prefix with no frame data. "
-                "The file may be truncated or corrupt.");
-        }
+                      size_t num_threads, bool quiet) {
+    if (num_threads == 0) {
+        throw std::invalid_argument("Thread count must be at least 1");
     }
 
-    std::ofstream outFile = tracezl::openOutputFile(output_path, "output file");
-
-    openzl::training::ThreadPool pool(num_threads);
-    std::deque<std::future<std::string>> futures;
-    const size_t max_queue_size = num_threads * 2;
-
-    std::vector<char> buffer;
-    buffer.reserve(chunk_size + 4096);
-
-    size_t bufferPos = 0;
-    size_t compProcessed = 0;
-    size_t totalDecompressed = 0;
-
-    while (true) {
-        // Flow control: drain one result if the queue is full
-        if (futures.size() >= max_queue_size) {
-            std::string result = futures.front().get();
-            futures.pop_front();
-            outFile.write(result.data(), result.size());
-            totalDecompressed += result.size();
-        }
-
-        // Refill buffer if running low
-        if (buffer.size() - bufferPos < kReadBlockSize) {
-            compactBuffer(buffer, bufferPos);
-            size_t bytesRead = readIntoBuffer(compFile, buffer, kReadBlockSize);
-            if (bytesRead == 0 && buffer.empty()) break;
-        }
-
-        if (buffer.size() - bufferPos == 0) break;
-
-        // Probe frame boundary using the extracted helper
-        tracezl::FrameProbeResult probe =
-            tracezl::probeFrameBoundary(buffer.data() + bufferPos, buffer.size() - bufferPos);
-
-        if (probe.status == tracezl::FrameProbeResult::kNeedMoreData) {
-            compactBuffer(buffer, bufferPos);
-            size_t bytesRead = readIntoBuffer(compFile, buffer, kLargeReadSize);
-            if (bytesRead == 0) {
-                // All input exhausted but still can't parse a frame — data is corrupt
-                throw std::runtime_error(
-                    "Corrupt or truncated compressed data at offset " +
-                    std::to_string(compProcessed));
-            }
-            continue;
-        }
-
-        size_t cSize = probe.compressed_size;
-
-        // Ensure the full frame is in the buffer
-        if (!ensureBufferData(compFile, buffer, bufferPos, cSize)) {
-            throw std::runtime_error("Unexpected EOF: frame requires " + std::to_string(cSize) +
-                                     " bytes at offset " + std::to_string(compProcessed));
-        }
-
-        // Copy frame data and submit decompression task
-        std::vector<char> frameData(buffer.begin() + bufferPos,
-                                    buffer.begin() + bufferPos + cSize);
-
-        futures.push_back(pool.run([frame = std::move(frameData), gshareCfg]() -> std::string {
-            openzl::DCtx dctx;
-            tracezl::registerGshareDecoder(dctx, gshareCfg);
-            auto result = dctx.decompressSerial(std::string_view(frame.data(), frame.size()));
-            if (result.size() % kTraceRecordSize != 0) {
-                throw std::runtime_error(
-                    "Decompressed frame size (" + std::to_string(result.size()) +
-                    " bytes) is not a multiple of the trace record size (" +
-                    std::to_string(kTraceRecordSize) +
-                    " bytes). This may indicate a mismatched config file.");
-            }
-            return result;
-        }));
-
-        bufferPos += cSize;
-        compProcessed += cSize;
-
-        std::cout << "\rSubmitted: " << (compProcessed * 100 / compFileSize) << "%" << std::flush;
+    if (!quiet) {
+        std::cerr << "Decompressing " << compressed_path << " to " << output_path << " with "
+                  << num_threads << " threads" << std::endl;
     }
 
-    // Drain remaining futures
-    while (!futures.empty()) {
-        std::string result = futures.front().get();
-        futures.pop_front();
-        outFile.write(result.data(), result.size());
-        totalDecompressed += result.size();
+    InputTarget input(compressed_path);
+    OutputTarget output(output_path);
+
+    tracezl::ContainerReader reader(input.stream());
+    const tracezl::StreamHeader& header = reader.readHeader();
+    if (header.schema_id != tracezl::kSchemaChampsimStd64B ||
+        header.record_size != tracezl::kRecordSizeChampsimStd64B) {
+        throw std::runtime_error("Unsupported container schema or record size: schema_id=" +
+                                 std::to_string(header.schema_id) +
+                                 ", record_size=" + std::to_string(header.record_size));
     }
 
-    std::cout << std::endl;
-    std::cout << "Decompression complete. Recovered " << totalDecompressed << " bytes."
-              << std::endl;
+    auto state_factory = []() { return DecompressWorkerState{}; };
+    const std::size_t max_queue_size = num_threads * 2;
+    tracezl::WorkerPool<DecompressWorkerState> pool(num_threads, state_factory, max_queue_size);
+
+    struct PendingFrame {
+        std::uint32_t uncomp_instrs;
+        std::future<std::string> future;
+    };
+    std::deque<PendingFrame> pending;
+
+    std::uint64_t total_bytes = 0;
+    std::uint64_t total_instrs = 0;
+
+    auto drain_one = [&]() {
+        PendingFrame& front = pending.front();
+        std::string decoded = front.future.get();
+        const std::size_t expected =
+            static_cast<std::size_t>(front.uncomp_instrs) * kTraceRecordSize;
+        if (decoded.size() != expected) {
+            throw std::runtime_error("Decoded frame size (" + std::to_string(decoded.size()) +
+                                     " bytes) does not match declared instruction count (" +
+                                     std::to_string(front.uncomp_instrs) + " instructions)");
+        }
+        reader.updateStreamChecksum(decoded.data(), decoded.size());
+        output.write(decoded.data(), decoded.size());
+        total_bytes += decoded.size();
+        total_instrs += front.uncomp_instrs;
+        pending.pop_front();
+    };
+
+    for (;;) {
+        if (pending.size() >= max_queue_size) {
+            drain_one();
+        }
+
+        tracezl::FrameData frame;
+        const tracezl::ReadStatus status = reader.readNextFrame(frame);
+        if (status == tracezl::kEos) {
+            break;
+        }
+
+        const std::uint32_t expected_instrs = frame.uncomp_instrs;
+        std::vector<std::uint8_t> frame_bytes = std::move(frame.openzl_frame);
+        pending.push_back(PendingFrame{
+            expected_instrs, pool.submit([frame_data = std::move(frame_bytes), expected_instrs](
+                                             DecompressWorkerState& state) -> std::string {
+                const char* data_ptr =
+                    frame_data.empty() ? "" : reinterpret_cast<const char*>(frame_data.data());
+                const std::string_view view(data_ptr, frame_data.size());
+                std::string decoded = state.dctx->decompressSerial(view);
+                const std::size_t expected =
+                    static_cast<std::size_t>(expected_instrs) * kTraceRecordSize;
+                if (decoded.size() != expected) {
+                    throw std::runtime_error("Decoded frame size mismatch: expected " +
+                                             std::to_string(expected) + " bytes, got " +
+                                             std::to_string(decoded.size()));
+                }
+                return decoded;
+            })});
+    }
+
+    while (!pending.empty()) {
+        drain_one();
+    }
+
+    reader.verifyStreamChecksum();
+
+    if (compressed_path != "-") {
+        reader.requireEof();
+    }
+
+    output.commit();
+
+    if (!quiet) {
+        std::cerr << "Decompressed " << total_instrs << " instructions (" << total_bytes
+                  << " bytes)" << std::endl;
+    }
 }

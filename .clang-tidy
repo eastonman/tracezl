@@ -1,0 +1,27 @@
+---
+Checks: >
+  -*,
+  bugprone-*,
+  performance-*,
+  modernize-*,
+  readability-braces-around-statements,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-narrowing-conversions,
+  -bugprone-exception-escape,
+  -modernize-use-trailing-return-type,
+  -modernize-use-nodiscard,
+  -modernize-use-auto,
+  -modernize-return-braced-init-list
+
+WarningsAsErrors: ''
+FormatStyle: file
+UseColor: true
+
+# Analyze only project headers under src/ and test/, excluding FetchContent _deps.
+HeaderFilterRegex: '^(?!.*_deps).*[/\\](src|test)[/\\].*\.(h|hh|hpp|hxx|inl)$'
+SystemHeaders: false
+
+CheckOptions:
+  - key: readability-braces-around-statements.ShortStatementLines
+    value: '0'

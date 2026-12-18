@@ -1,8 +1,11 @@
-#include <cstdlib>
+#include <unistd.h>
+
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <future>
-#include <unistd.h>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "champsim_trace.h"
@@ -16,6 +19,40 @@
 #include "openzl/cpp/Exception.hpp"
 #include "openzl/zl_compress.h"
 #include "test_helpers.h"
+
+namespace {
+
+struct TempDirCleanup {
+    std::string dir;
+    ~TempDirCleanup() {
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+};
+
+std::string makeTempDir(const std::string& tag) {
+    std::string dir = "/tmp/tracezl_test_" + tag + "_" + std::to_string(getpid());
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir, ec);
+    return dir;
+}
+
+std::vector<char> readAllFile(const std::string& path) {
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
+    if (!f) {
+        throw std::runtime_error("Failed to open file: " + path);
+    }
+    std::streamsize size = f.tellg();
+    f.seekg(0, std::ios::beg);
+    std::vector<char> buf(static_cast<size_t>(size));
+    if (size > 0 && !f.read(buf.data(), size)) {
+        throw std::runtime_error("Failed to read file: " + path);
+    }
+    return buf;
+}
+
+}  // namespace
 
 static tracezl::GshareConfig makeConfig(uint8_t hb = 12) {
     return tracezl::defaultGshareConfig(hb);
@@ -37,6 +74,27 @@ static std::vector<char> makeTraceWithBranches(size_t numInstrs, bool allBranche
     return std::vector<char>(raw, raw + numInstrs * kTraceRecordSize);
 }
 
+// Build fully random 64-byte records, deterministically seeded, and explicitly
+// ensure some records carry branch_taken > 1 and is_branch > 1.
+static std::vector<char> makeRandomRecords(size_t numRecords, uint32_t seed) {
+    std::vector<char> data(numRecords * kTraceRecordSize);
+    uint32_t state = seed;
+    for (size_t i = 0; i < data.size(); ++i) {
+        state = state * 1664525u + 1013904223u;
+        data[i] = static_cast<char>((state >> 16) & 0xFFu);
+    }
+    for (size_t r = 0; r < numRecords; ++r) {
+        if (r % 7 == 0) {
+            trace_instr_format_t rec;
+            std::memcpy(&rec, data.data() + r * kTraceRecordSize, kTraceRecordSize);
+            rec.is_branch = static_cast<uint8_t>(2 + (r % 254));
+            rec.branch_taken = static_cast<uint8_t>(3 + (r % 253));
+            std::memcpy(data.data() + r * kTraceRecordSize, &rec, kTraceRecordSize);
+        }
+    }
+    return data;
+}
+
 // Helper: setup compressor with config
 static void setupCompressor(openzl::Compressor& comp, const tracezl::GshareConfig& cfg) {
     ZL_GraphID graph = tracezl::registerGraph(comp, cfg);
@@ -45,24 +103,21 @@ static void setupCompressor(openzl::Compressor& comp, const tracezl::GshareConfi
 }
 
 // Helper: compress data
-static std::vector<char> compressData(openzl::Compressor& comp,
-                                       const std::vector<char>& data) {
+static std::vector<char> compressData(openzl::Compressor& comp, const std::vector<char>& data) {
     openzl::CCtx cctx;
     cctx.refCompressor(comp);
     size_t bound = ZL_compressBound(data.size());
     std::vector<char> out(bound);
     size_t size = openzl::unwrap(
-        ZL_CCtx_compress(cctx.get(), out.data(), out.size(),
-                         data.data(), data.size()), "compress");
+        ZL_CCtx_compress(cctx.get(), out.data(), out.size(), data.data(), data.size()), "compress");
     out.resize(size);
     return out;
 }
 
-// Helper: decompress data
-static std::string decompressData(const std::vector<char>& compressed,
-                                   const tracezl::GshareConfig& cfg) {
+// Helper: decompress data (zero-sidecar: decoder is stateless, no config needed)
+static std::string decompressData(const std::vector<char>& compressed) {
     openzl::DCtx dctx;
-    tracezl::registerGshareDecoder(dctx, cfg);
+    tracezl::registerGshareDecoder(dctx);
     return dctx.decompressSerial(std::string_view(compressed.data(), compressed.size()));
 }
 
@@ -70,7 +125,10 @@ static bool roundTrip(const std::vector<char>& original, const tracezl::GshareCo
     openzl::Compressor comp;
     setupCompressor(comp, cfg);
     auto compressed = compressData(comp, original);
-    auto decompressed = decompressData(compressed, cfg);
+    auto decompressed = decompressData(compressed);
+    if (original.empty()) {
+        return decompressed.empty();
+    }
     return decompressed.size() == original.size() &&
            std::memcmp(decompressed.data(), original.data(), original.size()) == 0;
 }
@@ -133,21 +191,37 @@ void test_config_wrapper() {
     if (recovered.history_bits != 14) throw std::runtime_error("history_bits mismatch");
     if (!recovered.enabled) throw std::runtime_error("enabled mismatch");
     if (recovered.initial_counter != 2) throw std::runtime_error("initial_counter mismatch");
-    if (recovered.reset_policy != tracezl::kResetPerFrame) throw std::runtime_error("reset_policy mismatch");
+    if (recovered.reset_policy != tracezl::kResetPerFrame)
+        throw std::runtime_error("reset_policy mismatch");
     if (unwrapped != fakeBlob) throw std::runtime_error("blob mismatch");
 }
 
-// Legacy config fallback: non-TZL data treated as plain OpenZL blob with gshare disabled
-void test_config_legacy_fallback() {
-    std::string legacyBlob = "this_is_a_legacy_openzl_blob";
+// unwrapConfig now rejects non-TZL config data instead of treating it as legacy.
+void test_config_non_tzl_rejected() {
+    std::string notTzl = "this_is_not_a_tzl_config_blob";
     tracezl::GshareConfig cfg;
-    std::string blob = tracezl::unwrapConfig(legacyBlob, cfg);
-
-    if (cfg.enabled) {
-        throw std::runtime_error("Legacy config should have gshare disabled");
+    bool threw = false;
+    try {
+        tracezl::unwrapConfig(notTzl, cfg);
+    } catch (const std::exception&) {
+        threw = true;
     }
-    if (blob != legacyBlob) {
-        throw std::runtime_error("Legacy config should return the original blob unchanged");
+    if (!threw) {
+        throw std::runtime_error("unwrapConfig must reject non-TZL config data");
+    }
+}
+
+// Too-small config data must be rejected (no legacy fallback).
+void test_config_too_small() {
+    tracezl::GshareConfig cfg;
+    bool threw = false;
+    try {
+        tracezl::unwrapConfig("TZL", cfg);
+    } catch (const std::exception&) {
+        threw = true;
+    }
+    if (!threw) {
+        throw std::runtime_error("unwrapConfig must reject too-small config data");
     }
 }
 
@@ -160,7 +234,7 @@ void test_roundtrip_different_history_bits() {
     }
 }
 
-// AC-3.1: Concatenated frame decode — decompress from concatenated buffer
+// Concatenated frame decode — decompress from concatenated buffer
 void test_concatenated_frame_decode() {
     auto trace1 = makeTraceWithBranches(100, true);
     auto trace2 = makeTraceWithBranches(100, false);
@@ -181,14 +255,14 @@ void test_concatenated_frame_decode() {
     size_t pos = 0;
     std::vector<std::string> decompressedChunks;
     while (pos < concatenated.size()) {
-        auto probe = tracezl::probeFrameBoundary(
-            concatenated.data() + pos, concatenated.size() - pos);
+        auto probe =
+            tracezl::probeFrameBoundary(concatenated.data() + pos, concatenated.size() - pos);
         if (probe.status != tracezl::FrameProbeResult::kOk) {
             throw std::runtime_error("Failed to probe frame at offset " + std::to_string(pos));
         }
         std::vector<char> frame(concatenated.begin() + pos,
                                 concatenated.begin() + pos + probe.compressed_size);
-        decompressedChunks.push_back(decompressData(frame, cfg));
+        decompressedChunks.push_back(decompressData(frame));
         pos += probe.compressed_size;
     }
 
@@ -206,7 +280,7 @@ void test_concatenated_frame_decode() {
     }
 }
 
-// AC-3: Multi-threaded compression/decompression matches single-threaded
+// Multi-threaded compression/decompression matches single-threaded
 void test_multithread_determinism() {
     auto trace = makeTraceWithBranches(300, false);
     auto cfg = makeConfig();
@@ -214,22 +288,19 @@ void test_multithread_determinism() {
     openzl::Compressor comp;
     setupCompressor(comp, cfg);
 
-    // Single-threaded compress + decompress
     auto singleCompressed = compressData(comp, trace);
-    auto singleDecompressed = decompressData(singleCompressed, cfg);
+    auto singleDecompressed = decompressData(singleCompressed);
 
-    // Multi-threaded: compress same data in parallel threads
     const size_t nThreads = 4;
     std::vector<std::future<std::vector<char>>> compFutures;
     for (size_t i = 0; i < nThreads; ++i) {
-        compFutures.push_back(std::async(std::launch::async, [&]() {
-            return compressData(comp, trace);
-        }));
+        compFutures.push_back(
+            std::async(std::launch::async, [&]() { return compressData(comp, trace); }));
     }
 
     for (auto& f : compFutures) {
         auto threadCompressed = f.get();
-        auto threadDecompressed = decompressData(threadCompressed, cfg);
+        auto threadDecompressed = decompressData(threadCompressed);
         if (threadDecompressed.size() != singleDecompressed.size() ||
             std::memcmp(threadDecompressed.data(), singleDecompressed.data(),
                         singleDecompressed.size()) != 0) {
@@ -258,19 +329,6 @@ void test_config_unsupported_version() {
     }
 }
 
-// Small files without TZL magic are treated as legacy configs (not errors)
-void test_config_too_small() {
-    tracezl::GshareConfig cfg;
-    // 3 bytes: treated as legacy (no magic match)
-    std::string blob = tracezl::unwrapConfig("TZL", cfg);
-    if (cfg.enabled) {
-        throw std::runtime_error("Small legacy config should have gshare disabled");
-    }
-    if (blob != "TZL") {
-        throw std::runtime_error("Small legacy config should return original blob");
-    }
-}
-
 void test_bypass_gshare_inverse() {
     auto trace = makeTraceWithBranches(100, true);
     auto cfg = makeConfig();
@@ -282,8 +340,7 @@ void test_bypass_gshare_inverse() {
     openzl::DCtx dctx;
     // NOT calling registerGshareDecoder
     try {
-        auto result = dctx.decompressSerial(
-            std::string_view(compressed.data(), compressed.size()));
+        auto result = dctx.decompressSerial(std::string_view(compressed.data(), compressed.size()));
         if (result.size() == trace.size() &&
             std::memcmp(result.data(), trace.data(), trace.size()) == 0) {
             throw std::runtime_error("Bypass: decoder not required — gshare not integrated");
@@ -293,7 +350,7 @@ void test_bypass_gshare_inverse() {
     }
 }
 
-// AC-2: Truncated compressed input produces error
+// Truncated compressed input produces an error
 void test_truncated_compressed_input() {
     auto trace = makeTraceWithBranches(200, false);
     auto cfg = makeConfig();
@@ -302,26 +359,25 @@ void test_truncated_compressed_input() {
     setupCompressor(comp, cfg);
     auto compressed = compressData(comp, trace);
 
-    // Truncate to half
-    std::vector<char> truncated(compressed.begin(),
-                                 compressed.begin() + compressed.size() / 2);
+    std::vector<char> truncated(compressed.begin(), compressed.begin() + compressed.size() / 2);
+    bool threw = false;
     try {
-        decompressData(truncated, cfg);
+        decompressData(truncated);
+    } catch (const std::exception&) {
+        threw = true;
+    }
+    if (!threw) {
         throw std::runtime_error("Expected exception for truncated input");
-    } catch (const openzl::Exception&) {
-        // Expected: OpenZL fails on truncated frame
-    } catch (const std::runtime_error&) {
-        // Also acceptable
     }
 }
 
-// AC-5: Config with non-default initial_counter affects runtime
+// Different initial_counter values affect runtime behavior and produce distinct
+// self-contained streams; each still round-trips with a stateless decoder.
 void test_config_initial_counter_honored() {
     auto trace = makeTraceWithBranches(200, true);
     auto cfg0 = tracezl::GshareConfig{true, 12, 0, tracezl::kResetPerFrame};
     auto cfg3 = tracezl::GshareConfig{true, 12, 3, tracezl::kResetPerFrame};
 
-    // Both should produce correct round-trips
     if (!roundTrip(trace, cfg0)) {
         throw std::runtime_error("Round-trip failed with initial_counter=0");
     }
@@ -329,26 +385,21 @@ void test_config_initial_counter_honored() {
         throw std::runtime_error("Round-trip failed with initial_counter=3");
     }
 
-    // Compress with cfg0, decompress with cfg3 should produce wrong output or error
-    // (proving initial_counter is actually used at runtime)
     openzl::Compressor comp0;
     setupCompressor(comp0, cfg0);
-    auto compressed = compressData(comp0, trace);
+    auto compressed0 = compressData(comp0, trace);
 
-    try {
-        auto wrongDecompressed = decompressData(compressed, cfg3);
-        if (wrongDecompressed.size() == trace.size() &&
-            std::memcmp(wrongDecompressed.data(), trace.data(), trace.size()) == 0) {
-            throw std::runtime_error(
-                "Different initial_counter produced identical output — not honored at runtime");
-        }
-        // Wrong output is acceptable — proves initial_counter affects behavior
-    } catch (const openzl::Exception&) {
-        // Checksum mismatch is also acceptable — proves mismatched config is detected
+    openzl::Compressor comp3;
+    setupCompressor(comp3, cfg3);
+    auto compressed3 = compressData(comp3, trace);
+
+    if (compressed0.size() == compressed3.size() &&
+        std::memcmp(compressed0.data(), compressed3.data(), compressed0.size()) == 0) {
+        throw std::runtime_error(
+            "Different initial_counter produced identical compressed output — not honored");
     }
 }
 
-// AC-5: Unsupported reset_policy rejected
 void test_config_unsupported_reset_policy() {
     tracezl::ConfigHeader header;
     std::memset(&header, 0, sizeof(header));
@@ -372,96 +423,219 @@ void test_config_unsupported_reset_policy() {
     }
 }
 
-// AC-2: End-to-end truncated file through the production decompress_trace() entry point.
-// Trains on a synthetic trace, compresses to a file with small chunks (producing multiple
-// frames), truncates the compressed file, then calls decompress_trace() directly and
-// asserts it throws rather than silently producing partial output.
-void test_truncated_file_decompress_trace() {
-    std::string tmpDir = "/tmp/tracezl_test_truncated_" + std::to_string(getpid());
+// Zero-sidecar self-contained round-trip with gshare enabled.
+void test_zero_sidecar_roundtrip_enabled() {
+    auto trace = makeTraceWithBranches(500, false);
+    auto cfg = tracezl::GshareConfig{true, 12, 2, tracezl::kResetPerFrame};
+    if (!roundTrip(trace, cfg)) {
+        throw std::runtime_error("Zero-sidecar round-trip failed (gshare enabled)");
+    }
+}
+
+// Zero-sidecar self-contained round-trip with gshare disabled.
+void test_zero_sidecar_roundtrip_disabled() {
+    auto trace = makeTraceWithBranches(500, false);
+    auto cfg = tracezl::GshareConfig{false, 12, 2, tracezl::kResetPerFrame};
+    if (!roundTrip(trace, cfg)) {
+        throw std::runtime_error("Zero-sidecar round-trip failed (gshare disabled)");
+    }
+}
+
+// Zero-sidecar round-trip for an empty (0-byte) trace.
+void test_zero_sidecar_roundtrip_empty() {
+    std::vector<char> empty;
+    auto cfg = makeConfig();
+    if (!roundTrip(empty, cfg)) {
+        throw std::runtime_error("Zero-sidecar round-trip failed (empty trace)");
+    }
+}
+
+// Zero-sidecar round-trip for a single instruction.
+void test_zero_sidecar_roundtrip_single_instruction() {
+    auto trace = makeTraceWithBranches(1, true);
+    auto cfg = makeConfig();
+    if (!roundTrip(trace, cfg)) {
+        throw std::runtime_error("Zero-sidecar round-trip failed (single instruction)");
+    }
+}
+
+// Zero-sidecar round-trip for random 64-byte records, including out-of-range
+// branch_taken and is_branch values.
+void test_zero_sidecar_roundtrip_random_records() {
+    auto trace = makeRandomRecords(500, 0x12345678u);
+    auto cfg = makeConfig();
+    if (!roundTrip(trace, cfg)) {
+        throw std::runtime_error("Zero-sidecar round-trip failed (random records)");
+    }
+}
+
+// Thread-count determinism: -t 1 and -t 4 produce byte-identical output.
+void test_thread_count_determinism() {
+    std::string tmpDir = makeTempDir("threads");
+    TempDirCleanup cleanup{tmpDir};
+
     std::string tracePath = tmpDir + "/input.trace";
     std::string configPath = tmpDir + "/config.tzl";
-    std::string compressedPath = tmpDir + "/compressed.zl";
-    std::string truncatedPath = tmpDir + "/truncated.zl";
-    std::string outputPath = tmpDir + "/output.trace";
+    std::string out1 = tmpDir + "/out1.zl";
+    std::string out4 = tmpDir + "/out4.zl";
 
-    // Create temp directory
-    std::string mkdirCmd = "mkdir -p " + tmpDir;
-    if (system(mkdirCmd.c_str()) != 0) {
-        throw std::runtime_error("Failed to create temp directory");
-    }
-
-    // Cleanup on exit (including exceptions)
-    struct Cleanup {
-        std::string dir;
-        ~Cleanup() { (void)system(("rm -rf " + dir).c_str()); }
-    } cleanup{tmpDir};
-
-    // Write a synthetic trace file (2000 instructions = 128KB)
     auto trace = makeTraceWithBranches(2000, false);
     {
         std::ofstream f(tracePath, std::ios::binary);
-        f.write(trace.data(), trace.size());
+        f.write(trace.data(), static_cast<std::streamsize>(trace.size()));
     }
 
-    // Train (gshare disabled for speed — baseline mode uses single candidate)
-    train_compressor(tracePath, configPath, 1, false);
+    train_compressor(tracePath, configPath, 1, true);
+    compress_trace(tracePath, out1, configPath, 10240, 1, true);
+    compress_trace(tracePath, out4, configPath, 10240, 4, true);
 
-    // Compress with small chunk size to produce multiple frames
-    compress_trace(tracePath, compressedPath, configPath, 10240, 1);
+    auto b1 = readAllFile(out1);
+    auto b4 = readAllFile(out4);
+    if (b1.size() != b4.size() || std::memcmp(b1.data(), b4.data(), b1.size()) != 0) {
+        throw std::runtime_error("Thread count affects compressed output");
+    }
+}
 
-    // Read compressed file and scan actual frame boundaries
+// Exact truncation detection at header, mid-frame, exact frame boundary before
+// the EOS trailer, and mid-EOS.
+void test_truncation_detection_all_points() {
+    std::string tmpDir = makeTempDir("trunc");
+    TempDirCleanup cleanup{tmpDir};
+
+    std::string tracePath = tmpDir + "/input.trace";
+    std::string configPath = tmpDir + "/config.tzl";
+    std::string compressedPath = tmpDir + "/compressed.zl";
+
+    auto trace = makeTraceWithBranches(2000, false);
     {
-        std::ifstream cf(compressedPath, std::ios::binary | std::ios::ate);
-        size_t fullSize = cf.tellg();
-        cf.seekg(0);
-        std::vector<char> data(fullSize);
-        cf.read(data.data(), fullSize);
-
-        // Skip the 4-byte config fingerprint prefix before scanning frames
-        size_t dataStart = tracezl::kCompressedPrefixSize;
-        std::vector<size_t> frameBoundaries;
-        frameBoundaries.push_back(dataStart);
-        size_t pos = dataStart;
-        while (pos < fullSize) {
-            auto probe = tracezl::probeFrameBoundary(data.data() + pos, fullSize - pos);
-            if (probe.status != tracezl::FrameProbeResult::kOk) break;
-            pos += probe.compressed_size;
-            frameBoundaries.push_back(pos);
-        }
-
-        if (frameBoundaries.size() < 3) {
-            throw std::runtime_error(
-                "Expected at least 2 complete frames, found " +
-                std::to_string(frameBoundaries.size() - 1));
-        }
-
-        // Choose truncation point strictly inside the last complete frame:
-        // halfway between the start of the last frame and its end
-        size_t lastFrameStart = frameBoundaries[frameBoundaries.size() - 2];
-        size_t lastFrameEnd = frameBoundaries[frameBoundaries.size() - 1];
-        size_t truncateAt = lastFrameStart + (lastFrameEnd - lastFrameStart) / 2;
-
-        // Verify the truncation point is strictly inside the frame
-        if (truncateAt <= lastFrameStart || truncateAt >= lastFrameEnd) {
-            throw std::runtime_error("Truncation offset not strictly inside a frame");
-        }
-
-        std::ofstream tf(truncatedPath, std::ios::binary);
-        tf.write(data.data(), truncateAt);
+        std::ofstream f(tracePath, std::ios::binary);
+        f.write(trace.data(), static_cast<std::streamsize>(trace.size()));
     }
 
-    // Call the real decompress_trace — must throw on truncated input
-    bool threw = false;
+    train_compressor(tracePath, configPath, 1, true);
+    compress_trace(tracePath, compressedPath, configPath, 10240, 1, true);
+
+    std::vector<char> data = readAllFile(compressedPath);
+    size_t fullSize = data.size();
+
+    // Scan TZL1 frame boundaries starting after the 24-byte StreamHeader
+    size_t dataStart = 24;
+    std::vector<size_t> frameBoundaries;
+    frameBoundaries.push_back(dataStart);
+    size_t pos = dataStart;
+    while (pos + 8 <= fullSize) {
+        uint8_t recType = static_cast<uint8_t>(data[pos]);
+        if (recType == 0xFF) break;  // EOS_TRAILER
+        if (recType != 0x01) {
+            throw std::runtime_error("Unexpected record type in TZL1 stream");
+        }
+        uint32_t payloadLen = static_cast<uint32_t>(static_cast<uint8_t>(data[pos + 4])) |
+                              (static_cast<uint32_t>(static_cast<uint8_t>(data[pos + 5])) << 8) |
+                              (static_cast<uint32_t>(static_cast<uint8_t>(data[pos + 6])) << 16) |
+                              (static_cast<uint32_t>(static_cast<uint8_t>(data[pos + 7])) << 24);
+        pos += 8 + static_cast<size_t>(payloadLen);
+        frameBoundaries.push_back(pos);
+    }
+    size_t trailerStart = pos;
+    size_t numFrames = frameBoundaries.size() - 1;
+    if (numFrames < 2) {
+        throw std::runtime_error("Need at least 2 complete frames for truncation tests");
+    }
+    if (trailerStart >= fullSize) {
+        throw std::runtime_error("Expected an EOS trailer after the last frame");
+    }
+
+    auto expectThrow = [&](size_t truncateAt, const std::string& label) {
+        std::string truncPath = tmpDir + "/trunc_" + label + ".zl";
+        std::string outPath = tmpDir + "/out_" + label + ".trace";
+        {
+            std::ofstream tf(truncPath, std::ios::binary);
+            tf.write(data.data(), static_cast<std::streamsize>(truncateAt));
+        }
+        bool threw = false;
+        try {
+            decompress_trace(truncPath, outPath, 1);
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        if (!threw) {
+            throw std::runtime_error("Expected throw for truncation: " + label);
+        }
+    };
+
+    // Header truncation (within the compressed prefix)
+    expectThrow(2, "header");
+
+    // Mid first frame
+    size_t firstFrameStart = frameBoundaries[0];
+    size_t firstFrameEnd = frameBoundaries[1];
+    expectThrow(firstFrameStart + (firstFrameEnd - firstFrameStart) / 2, "mid_first_frame");
+
+    // Exact frame boundary at start of last frame (drops last frame and trailer)
+    expectThrow(frameBoundaries[numFrames - 1], "before_last_frame");
+
+    // Exact frame boundary right before the EOS trailer (all frames present)
+    expectThrow(trailerStart, "before_eos_trailer");
+
+    // Mid-EOS trailer
+    expectThrow(trailerStart + (fullSize - trailerStart) / 2, "mid_eos");
+
+    // Last byte missing (inside the trailer)
+    expectThrow(fullSize - 1, "last_byte");
+
+    // Control: the full, untruncated file decompresses correctly
+    std::string fullOutPath = tmpDir + "/full_out.trace";
+    decompress_trace(compressedPath, fullOutPath, 1);
+    std::vector<char> restored = readAllFile(fullOutPath);
+    if (restored.size() != trace.size() ||
+        std::memcmp(restored.data(), trace.data(), trace.size()) != 0) {
+        throw std::runtime_error("Control decompression of untruncated file failed");
+    }
+}
+
+// Misaligned trace (size not a multiple of the 64-byte record) is rejected.
+void test_misaligned_trace_rejected() {
+    std::string tmpDir = makeTempDir("misaligned");
+    TempDirCleanup cleanup{tmpDir};
+
+    std::string validTracePath = tmpDir + "/valid.trace";
+    std::string configPath = tmpDir + "/config.tzl";
+    std::string badTracePath = tmpDir + "/bad.trace";
+    std::string outPath = tmpDir + "/out.zl";
+
+    auto valid = makeTraceWithBranches(200, false);
+    {
+        std::ofstream f(validTracePath, std::ios::binary);
+        f.write(valid.data(), static_cast<std::streamsize>(valid.size()));
+    }
+    train_compressor(validTracePath, configPath, 1, true);
+
+    // Size 100 is not a multiple of kTraceRecordSize (64)
+    {
+        std::ofstream f(badTracePath, std::ios::binary);
+        std::vector<char> bad(100, 0);
+        f.write(bad.data(), static_cast<std::streamsize>(bad.size()));
+    }
+
+    bool compressThrew = false;
     try {
-        decompress_trace(truncatedPath, outputPath, configPath, 10240, 1);
+        compress_trace(badTracePath, outPath, configPath, 10240, 1, true);
     } catch (const std::exception&) {
-        threw = true;
+        compressThrew = true;
+    }
+    if (!compressThrew) {
+        throw std::runtime_error("compress_trace must reject misaligned trace");
     }
 
-    if (!threw) {
-        throw std::runtime_error(
-            "decompress_trace() succeeded on truncated compressed file — "
-            "production path does not detect truncation");
+    bool trainThrew = false;
+    std::string badConfigPath = tmpDir + "/bad.tzl";
+    try {
+        train_compressor(badTracePath, badConfigPath, 1, true);
+    } catch (const std::exception&) {
+        trainThrew = true;
+    }
+    if (!trainThrew) {
+        throw std::runtime_error("train_compressor must reject misaligned trace");
     }
 }
 
@@ -473,17 +647,24 @@ int main() {
     TEST(identical_chunks_identical_output);
     TEST(non_branch_preserved);
     TEST(config_wrapper);
-    TEST(config_legacy_fallback);
+    TEST(config_non_tzl_rejected);
+    TEST(config_too_small);
     TEST(roundtrip_different_history_bits);
     TEST(concatenated_frame_decode);
     TEST(multithread_determinism);
     TEST(config_unsupported_version);
-    TEST(config_too_small);
     TEST(bypass_gshare_inverse);
     TEST(truncated_compressed_input);
     TEST(config_initial_counter_honored);
     TEST(config_unsupported_reset_policy);
-    TEST(truncated_file_decompress_trace);
+    TEST(zero_sidecar_roundtrip_enabled);
+    TEST(zero_sidecar_roundtrip_disabled);
+    TEST(zero_sidecar_roundtrip_empty);
+    TEST(zero_sidecar_roundtrip_single_instruction);
+    TEST(zero_sidecar_roundtrip_random_records);
+    TEST(thread_count_determinism);
+    TEST(truncation_detection_all_points);
+    TEST(misaligned_trace_rejected);
 
     return testResult();
 }
