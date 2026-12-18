@@ -35,9 +35,9 @@ void train_compressor(const std::string& trace_path, const std::string& config_p
     traceStream.read(evalData.data(), evalSize);
     traceStream.close();
 
-    const std::vector<size_t> candidates = gshare_enabled
-        ? std::vector<size_t>{8, 10, 12, 14, 16}
-        : std::vector<size_t>{12};  // single candidate; gshare disabled
+    const std::vector<size_t> candidates =
+        gshare_enabled ? std::vector<size_t>{8, 10, 12, 14, 16}
+                       : std::vector<size_t>{12};  // single candidate; gshare disabled
 
     std::string bestBlob;
     size_t bestHistoryBits = 0;
@@ -46,57 +46,65 @@ void train_compressor(const std::string& trace_path, const std::string& config_p
     for (size_t hb : candidates) {
         std::cout << "  Trying history_bits=" << hb << "..." << std::endl;
 
-        auto gshareCfg = tracezl::defaultGshareConfig(static_cast<uint8_t>(hb));
-        gshareCfg.enabled = gshare_enabled;
+        try {
+            auto gshareCfg = tracezl::defaultGshareConfig(static_cast<uint8_t>(hb));
+            gshareCfg.enabled = gshare_enabled;
 
-        openzl::Compressor compressor;
-        ZL_GraphID startGraph = tracezl::registerGraph(compressor, gshareCfg);
-        openzl::unwrap(ZL_Compressor_selectStartingGraphID(compressor.get(), startGraph),
-                       "Failed to select starting graph");
+            openzl::Compressor compressor;
+            ZL_GraphID startGraph = tracezl::registerGraph(compressor, gshareCfg);
+            openzl::unwrap(ZL_Compressor_selectStartingGraphID(compressor.get(), startGraph),
+                           "Failed to select starting graph");
 
-        auto compressorGenFunc = [gshareCfg](openzl::poly::string_view serialized) {
-            return tracezl::createCompressorFromSerialized(serialized, gshareCfg);
-        };
+            auto compressorGenFunc = [gshareCfg](openzl::poly::string_view serialized) {
+                return tracezl::createCompressorFromSerialized(serialized, gshareCfg);
+            };
 
-        openzl::training::TrainParams params = {
-            .compressorGenFunc = compressorGenFunc,
-            .threads = (uint32_t)num_threads,
-            .noClustering = true,
-            .paretoFrontier = true};
+            openzl::training::TrainParams params = {.compressorGenFunc = compressorGenFunc,
+                                                    .threads = (uint32_t)num_threads,
+                                                    .noClustering = true,
+                                                    .paretoFrontier = true};
 
-        auto multiInputsCopy = openzl::training::inputSetToMultiInputs(*inputs);
-        auto result = openzl::training::train(multiInputsCopy, compressor, params);
+            auto multiInputsCopy = openzl::training::inputSetToMultiInputs(*inputs);
+            auto result = openzl::training::train(multiInputsCopy, compressor, params);
 
-        if (result.empty()) {
-            std::cerr << "  Warning: training produced no candidates for history_bits="
-                      << hb << std::endl;
-            continue;
-        }
-
-        // Evaluate each Pareto frontier candidate by actual compression ratio
-        for (size_t ri = 0; ri < result.size(); ++ri) {
-            std::string blob(*result[ri]);
-            auto testCompressor = tracezl::createCompressorFromSerialized(blob, gshareCfg);
-            testCompressor->setParameter(openzl::CParam::FormatVersion, ZL_MAX_FORMAT_VERSION);
-
-            openzl::CCtx cctx;
-            cctx.refCompressor(*testCompressor);
-            size_t bound = ZL_compressBound(evalData.size());
-            std::vector<char> compressed(bound);
-            size_t compSize = openzl::unwrap(
-                ZL_CCtx_compress(cctx.get(), compressed.data(), compressed.size(),
-                                 evalData.data(), evalData.size()),
-                "eval compress");
-
-            std::cout << "  history_bits=" << hb << " pareto[" << ri << "] -> compressed "
-                      << compSize << " bytes (ratio: "
-                      << (evalData.size() / (double)compSize) << "x)" << std::endl;
-
-            if (compSize < bestCompressedSize) {
-                bestCompressedSize = compSize;
-                bestBlob = std::move(blob);
-                bestHistoryBits = hb;
+            if (result.empty()) {
+                std::cerr << "  Warning: no candidates for history_bits=" << hb << std::endl;
+                continue;
             }
+
+            for (size_t ri = 0; ri < result.size(); ++ri) {
+                try {
+                    std::string blob(*result[ri]);
+                    auto testCompressor = tracezl::createCompressorFromSerialized(blob, gshareCfg);
+                    testCompressor->setParameter(openzl::CParam::FormatVersion,
+                                                 ZL_MAX_FORMAT_VERSION);
+
+                    openzl::CCtx cctx;
+                    cctx.refCompressor(*testCompressor);
+                    size_t bound = ZL_compressBound(evalData.size());
+                    std::vector<char> compressed(bound);
+                    size_t compSize = openzl::unwrap(
+                        ZL_CCtx_compress(cctx.get(), compressed.data(), compressed.size(),
+                                         evalData.data(), evalData.size()),
+                        "eval compress");
+
+                    std::cout << "  history_bits=" << hb << " pareto[" << ri << "] -> compressed "
+                              << compSize
+                              << " bytes (ratio: " << (evalData.size() / (double)compSize) << "x)"
+                              << std::endl;
+
+                    if (compSize < bestCompressedSize) {
+                        bestCompressedSize = compSize;
+                        bestBlob = std::move(blob);
+                        bestHistoryBits = hb;
+                    }
+                } catch (const std::exception& e) {
+                    std::cerr << "  history_bits=" << hb << " pareto[" << ri
+                              << "] eval skipped: " << e.what() << std::endl;
+                }
+            }
+        } catch (const std::exception& e) {
+            std::cerr << "  history_bits=" << hb << " training failed: " << e.what() << std::endl;
         }
     }
 
@@ -105,8 +113,8 @@ void train_compressor(const std::string& trace_path, const std::string& config_p
     }
 
     double bestRatio = evalData.size() / (double)bestCompressedSize;
-    std::cout << "Selected history_bits=" << bestHistoryBits
-              << " (best ratio: " << bestRatio << "x)" << std::endl;
+    std::cout << "Selected history_bits=" << bestHistoryBits << " (best ratio: " << bestRatio
+              << "x)" << std::endl;
 
     auto gshareCfg = tracezl::defaultGshareConfig(static_cast<uint8_t>(bestHistoryBits));
     gshareCfg.enabled = gshare_enabled;
