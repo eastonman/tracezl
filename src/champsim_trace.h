@@ -1,5 +1,4 @@
-#ifndef CHAMPSIM_TRACE_H
-#define CHAMPSIM_TRACE_H
+#pragma once
 
 #include <cstddef>
 #include <cstdint>
@@ -43,9 +42,9 @@ static_assert(offsetof(trace_instr_format_t, source_memory) == 32,
               "Unexpected source_memory field offset");
 static_assert(kTraceRecordSize == 64, "ChampSim trace record must be exactly 64 bytes");
 
-// Hard upper bound on records per encoded frame (64 MiB of trace records).
+// Hard upper bound on records per encoded frame (512 MiB of trace records).
 constexpr uint64_t kMaxRecordsPerFrame =
-    (static_cast<uint64_t>(64) * 1024u * 1024u) / static_cast<uint64_t>(kTraceRecordSize);
+    (static_cast<uint64_t>(512) * 1024u * 1024u) / static_cast<uint64_t>(kTraceRecordSize);
 
 static_assert(kTraceRecordSize > 0, "Trace record size must be non-zero");
 static_assert(kMaxRecordsPerFrame > 0, "Maximum records per frame must be non-zero");
@@ -89,7 +88,8 @@ static_assert(kFieldOffsets[6] == offsetof(trace_instr_format_t, source_memory),
 static_assert(kNumFieldTags == 7, "Expected exactly 7 field tags in schema");
 
 // Compile-time validation: field widths and offsets must match the record layout.
-namespace detail {
+namespace tracezl {
+namespace champsim_detail {
 constexpr size_t fieldWidthSum() {
     size_t sum = 0;
     for (size_t i = 0; i < kNumFieldTags; ++i) {
@@ -118,11 +118,12 @@ constexpr bool widthsDivisible() {
     }
     return true;
 }
-}  // namespace detail
+}  // namespace champsim_detail
+}  // namespace tracezl
 
-static_assert(detail::fieldWidthSum() == kTraceRecordSize,
+static_assert(tracezl::champsim_detail::fieldWidthSum() == kTraceRecordSize,
               "Field schema byte widths must sum to trace record size");
-static_assert(detail::offsetsMatchSchema(), "Field offsets must match cumulative schema widths");
-static_assert(detail::widthsDivisible(), "Field byte widths must be divisible by element widths");
-
-#endif  // CHAMPSIM_TRACE_H
+static_assert(tracezl::champsim_detail::offsetsMatchSchema(),
+              "Field offsets must match cumulative schema widths");
+static_assert(tracezl::champsim_detail::widthsDivisible(),
+              "Field byte widths must be divisible by element widths");

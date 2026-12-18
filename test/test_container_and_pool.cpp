@@ -56,19 +56,6 @@ void append_u64(Bytes& out, std::uint64_t value) {
     }
 }
 
-std::uint16_t read_u16(const Bytes& data, std::size_t offset) {
-    return static_cast<std::uint16_t>(data[offset]) |
-           static_cast<std::uint16_t>(static_cast<std::uint16_t>(data[offset + 1]) << 8);
-}
-
-std::uint32_t read_u32(const Bytes& data, std::size_t offset) {
-    std::uint32_t value = 0;
-    for (int i = 0; i < 4; ++i) {
-        value |= static_cast<std::uint32_t>(data[offset + i]) << (8 * i);
-    }
-    return value;
-}
-
 void append_bytes(Bytes& dst, const Bytes& src) { dst.insert(dst.end(), src.begin(), src.end()); }
 
 std::string to_string_bytes(const Bytes& data) {
@@ -266,10 +253,10 @@ void ensure_pattern_state() {
 static void test_container_roundtrip_empty() {
     const Bytes stream = write_container({}, {}, {});
     DecodedStream decoded = decode_container(stream, {});
-    ASSERT_EQ(decoded.frames.size(), 0);
-    ASSERT_EQ(decoded.total_frames, 0);
-    ASSERT_EQ(decoded.total_uncomp, 0);
-    ASSERT_EQ(decoded.seek_bytes, 0);
+    ASSERT_EQ(decoded.frames.size(), 0u);
+    ASSERT_EQ(decoded.total_frames, 0u);
+    ASSERT_EQ(decoded.total_uncomp, 0ull);
+    ASSERT_EQ(decoded.seek_bytes, 0u);
     Xxh64 hasher;
     ASSERT_EQ(decoded.checksum, hasher.digest());
 }
@@ -279,10 +266,10 @@ static void test_container_roundtrip_single_frame() {
     const Bytes compressed = make_compressed_payload(24, 5);
     const Bytes stream = write_container({uncompressed}, {2}, {compressed});
     DecodedStream decoded = decode_container(stream, {uncompressed});
-    ASSERT_EQ(decoded.frames.size(), 1);
-    ASSERT_EQ(decoded.total_frames, 1);
-    ASSERT_EQ(decoded.total_uncomp, 2);
-    ASSERT_EQ(decoded.frames[0].uncomp_instrs, 2);
+    ASSERT_EQ(decoded.frames.size(), 1u);
+    ASSERT_EQ(decoded.total_frames, 1u);
+    ASSERT_EQ(decoded.total_uncomp, 2ull);
+    ASSERT_EQ(decoded.frames[0].uncomp_instrs, 2u);
     ASSERT_TRUE(decoded.frames[0].openzl_frame == compressed);
     ASSERT_EQ(decoded.frames[0].frame_checksum, expected_frame_checksum(2, compressed, 0));
     Xxh64 hasher;
@@ -306,8 +293,8 @@ static void test_container_roundtrip_multi_frame() {
     }
     const Bytes stream = write_container(uncompressed, instrs, compressed);
     DecodedStream decoded = decode_container(stream, uncompressed);
-    ASSERT_EQ(decoded.frames.size(), 5);
-    ASSERT_EQ(decoded.total_frames, 5);
+    ASSERT_EQ(decoded.frames.size(), 5u);
+    ASSERT_EQ(decoded.total_frames, 5u);
     std::uint64_t total_instrs = 0;
     for (int i = 0; i < 5; ++i) {
         total_instrs += instruction_counts[i];
@@ -327,7 +314,7 @@ static void test_container_roundtrip_multi_frame() {
         }
     }
     ASSERT_EQ(decoded.checksum, hasher.digest());
-    ASSERT_EQ(decoded.seek_bytes, 0);
+    ASSERT_EQ(decoded.seek_bytes, 0u);
 
     bool mismatch_rejected = false;
     try {
@@ -525,9 +512,9 @@ static void test_container_skippable_records() {
     modified.insert(modified.end(), stream.begin() + eos_start, stream.end());
 
     DecodedStream decoded = decode_container(modified, {uncompressed});
-    ASSERT_EQ(decoded.frames.size(), 1);
-    ASSERT_EQ(decoded.total_frames, 1);
-    ASSERT_EQ(decoded.total_uncomp, 1);
+    ASSERT_EQ(decoded.frames.size(), 1u);
+    ASSERT_EQ(decoded.total_frames, 1u);
+    ASSERT_EQ(decoded.total_uncomp, 1ull);
     ASSERT_TRUE(decoded.frames[0].openzl_frame == compressed);
 
     const Bytes empty_stream = write_container({}, {}, {});
@@ -556,7 +543,7 @@ static void test_container_skippable_records() {
         reader.readHeader();
         FrameData frame;
         ASSERT_TRUE(reader.readNextFrame(frame) == ContainerReader::kEos);
-        ASSERT_EQ(reader.totalFrames(), 0);
+        ASSERT_EQ(reader.totalFrames(), 0u);
         reader.requireEof();
     }
 

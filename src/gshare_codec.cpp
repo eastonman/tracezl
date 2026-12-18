@@ -57,7 +57,7 @@ void validateGshareConfig(const GshareConfig& config) {
     if (config.history_bits < GsharePredictor::kMinHistoryBits ||
         config.history_bits > GsharePredictor::kMaxHistoryBits) {
         std::ostringstream oss;
-        oss << "Invalid gshare history_bits: " << config.history_bits;
+        oss << "Invalid gshare history_bits: " << static_cast<unsigned>(config.history_bits);
         throw std::runtime_error(oss.str());
     }
     if (config.initial_counter > GsharePredictor::kMaxCounter) {
@@ -98,7 +98,11 @@ openzl::MultiInputCodecDescription GshareSplitEncoder::multiInputDescription() c
 }
 
 void GshareSplitEncoder::encode(openzl::EncoderState& state) const {
-    const auto& input = state.inputs()[0];
+    const auto inputs = state.inputs();
+    if (inputs.size() != 1 || inputs[0].eltWidth() != 1) {
+        throw std::runtime_error("Corrupted frame: gshare encoder expects a single byte stream");
+    }
+    const auto& input = inputs[0];
     const size_t inputSize = input.numElts();
     if (inputSize % kTraceRecordSize != 0) {
         throw std::runtime_error("Corrupted frame: input size " + std::to_string(inputSize) +
@@ -113,10 +117,7 @@ void GshareSplitEncoder::encode(openzl::EncoderState& state) const {
                                  " records, exceeding the maximum of " +
                                  std::to_string(kMaxRecordsPerFrame));
     }
-    const uint64_t inputBytes64 =
-        checkedMulU64(numInstrs64, static_cast<uint64_t>(kTraceRecordSize), "encoded frame size");
-    const size_t numInstrs = checkedToSizeT(numInstrs64, "encoded record count");
-    (void)inputBytes64;
+    const size_t numInstrs = static_cast<size_t>(numInstrs64);
 
     const bool gshareEnabled = config_.enabled;
     thread_local GsharePredictor predictor(GsharePredictor::kMinHistoryBits,
@@ -128,7 +129,7 @@ void GshareSplitEncoder::encode(openzl::EncoderState& state) const {
     const auto header = makeWireHeader(config_);
     state.sendCodecHeader(header.data(), header.size());
 
-    std::vector<size_t> outputElts(kNumFieldTags, 0);
+    std::array<size_t, kNumFieldTags> outputElts{};
     std::vector<openzl::OutputRef> outputs;
     outputs.reserve(kNumFieldTags);
     for (size_t t = 0; t < kNumFieldTags; ++t) {

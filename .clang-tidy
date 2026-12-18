@@ -18,8 +18,8 @@ WarningsAsErrors: ''
 FormatStyle: file
 UseColor: true
 
-# Analyze only project headers under src/ and test/, excluding FetchContent _deps.
-HeaderFilterRegex: '^(?!.*_deps).*[/\\](src|test)[/\\].*\.(h|hh|hpp|hxx|inl)$'
+# Analyze only project headers under src/ and test/ (POSIX ERE).
+HeaderFilterRegex: '[/\\](src|test)[/\\][^/\\]+\.(h|hh|hpp|hxx|inl)$'
 SystemHeaders: false
 
 CheckOptions:

@@ -234,7 +234,7 @@ void test_roundtrip_different_history_bits() {
     }
 }
 
-// Concatenated frame decode — decompress from concatenated buffer
+// Concatenated frame decode -- decompress from concatenated buffer
 void test_concatenated_frame_decode() {
     auto trace1 = makeTraceWithBranches(100, true);
     auto trace2 = makeTraceWithBranches(100, false);
@@ -343,7 +343,7 @@ void test_bypass_gshare_inverse() {
         auto result = dctx.decompressSerial(std::string_view(compressed.data(), compressed.size()));
         if (result.size() == trace.size() &&
             std::memcmp(result.data(), trace.data(), trace.size()) == 0) {
-            throw std::runtime_error("Bypass: decoder not required — gshare not integrated");
+            throw std::runtime_error("Bypass: decoder not required -- gshare not integrated");
         }
     } catch (const openzl::Exception&) {
         // Expected: OpenZL fails without the registered decoder
@@ -396,7 +396,7 @@ void test_config_initial_counter_honored() {
     if (compressed0.size() == compressed3.size() &&
         std::memcmp(compressed0.data(), compressed3.data(), compressed0.size()) == 0) {
         throw std::runtime_error(
-            "Different initial_counter produced identical compressed output — not honored");
+            "Different initial_counter produced identical compressed output -- not honored");
     }
 }
 
@@ -526,15 +526,16 @@ void test_truncation_detection_all_points() {
     while (pos + 8 <= fullSize) {
         uint8_t recType = static_cast<uint8_t>(data[pos]);
         if (recType == 0xFF) break;  // EOS_TRAILER
-        if (recType != 0x01) {
-            throw std::runtime_error("Unexpected record type in TZL1 stream");
-        }
         uint32_t payloadLen = static_cast<uint32_t>(static_cast<uint8_t>(data[pos + 4])) |
                               (static_cast<uint32_t>(static_cast<uint8_t>(data[pos + 5])) << 8) |
                               (static_cast<uint32_t>(static_cast<uint8_t>(data[pos + 6])) << 16) |
                               (static_cast<uint32_t>(static_cast<uint8_t>(data[pos + 7])) << 24);
         pos += 8 + static_cast<size_t>(payloadLen);
-        frameBoundaries.push_back(pos);
+        if (recType == 0x01) {
+            frameBoundaries.push_back(pos);
+        } else if (recType < 0x80 || recType > 0xFE) {
+            throw std::runtime_error("Unexpected record type in TZL1 stream");
+        }
     }
     size_t trailerStart = pos;
     size_t numFrames = frameBoundaries.size() - 1;

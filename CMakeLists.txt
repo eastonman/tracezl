@@ -1,6 +1,6 @@
-cmake_minimum_required(VERSION 3.20.2)
+cmake_minimum_required(VERSION 3.21)
 
-project(tracezl VERSION 0.2.0 LANGUAGES CXX)
+project(tracezl VERSION 1.0.0 LANGUAGES CXX)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -13,7 +13,6 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(TRACEZL_ENABLE_TRAINING "Enable OpenZL compressor training support" ON)
 option(TRACEZL_BUILD_TESTS "Build unit and integration tests" ON)
-option(TRACEZL_BUILD_BENCHMARKS "Build internal ablation benchmark binaries" OFF)
 option(TRACEZL_BUILD_FUZZERS "Build libFuzzer targets (requires Clang)" OFF)
 option(TRACEZL_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(TRACEZL_ALLOW_FETCHCONTENT "Allow FetchContent fallback when dependencies are not preinstalled" ON)
@@ -30,6 +29,8 @@ if(TARGET OpenZL::openzl_cpp AND TARGET OpenZL::openzl)
     set(TRACEZL_OPENZL_CPP_TARGET OpenZL::openzl_cpp)
     set(TRACEZL_OPENZL_TARGET OpenZL::openzl)
     set(TRACEZL_OPENZL_FROM_PACKAGE TRUE)
+elseif(NOT TRACEZL_ALLOW_FETCHCONTENT)
+    message(FATAL_ERROR "OpenZL package found but required targets OpenZL::openzl_cpp / OpenZL::openzl are missing")
 else()
     include(FetchContent)
     set(OPENZL_INSTALL OFF CACHE BOOL "" FORCE)
@@ -68,6 +69,9 @@ else()
 endif()
 
 if(NOT TARGET CLI11::CLI11)
+    if(NOT TRACEZL_ALLOW_FETCHCONTENT)
+        message(FATAL_ERROR "CLI11::CLI11 target is not available and FetchContent is disabled")
+    endif()
     include(FetchContent)
     FetchContent_Declare(
         cli11
@@ -101,8 +105,12 @@ endif()
 
 if(TRACEZL_ENABLE_TRAINING)
     if(TRACEZL_OPENZL_FROM_PACKAGE)
-        get_filename_component(_openzl_cmake_dir "${OpenZL_DIR}" ABSOLUTE)
-        get_filename_component(_openzl_prefix "${_openzl_cmake_dir}/../../.." ABSOLUTE)
+        if(DEFINED OPENZL_PREFIX_DIR AND EXISTS "${OPENZL_PREFIX_DIR}")
+            set(_openzl_prefix "${OPENZL_PREFIX_DIR}")
+        else()
+            get_filename_component(_openzl_cmake_dir "${OpenZL_DIR}" ABSOLUTE)
+            get_filename_component(_openzl_prefix "${_openzl_cmake_dir}/../../.." ABSOLUTE)
+        endif()
 
         find_library(TRACEZL_OPENZL_TOOLS_TRAINING_LIB
             NAMES tools_training
@@ -168,12 +176,16 @@ function(tracezl_apply_warnings target)
 endfunction()
 
 add_library(tracezl_core STATIC
+    src/builtin_models.cpp
     src/common.cpp
     src/container.cpp
     src/frame_reader.cpp
+    src/fused_codec.cpp
     src/gshare_predictor.cpp
     src/gshare_codec.cpp
     src/config_wrapper.cpp
+    src/io_targets.cpp
+    src/presets.cpp
     src/compress.cpp
     src/decompress.cpp
 )
@@ -184,7 +196,7 @@ target_include_directories(tracezl_core
 
 target_compile_definitions(tracezl_core PUBLIC
     TRACEZL_VERSION="${PROJECT_VERSION}"
-    TRACEZL_BUILD_TYPE="${CMAKE_BUILD_TYPE}"
+    TRACEZL_BUILD_TYPE="$<CONFIG>"
     TRACEZL_COMPILER_ID="${CMAKE_CXX_COMPILER_ID}"
 )
 
@@ -236,6 +248,14 @@ install(TARGETS tracezl RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 if(TRACEZL_BUILD_TESTS)
     enable_testing()
 
+    add_executable(test_fused_codec test/test_fused_codec.cpp)
+    target_compile_definitions(test_fused_codec PRIVATE
+        TRACEZL_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden"
+    )
+    target_link_libraries(test_fused_codec PRIVATE tracezl_core)
+    tracezl_apply_warnings(test_fused_codec)
+    add_test(NAME fused_codec COMMAND test_fused_codec)
+
     add_executable(test_container_and_pool test/test_container_and_pool.cpp)
     target_link_libraries(test_container_and_pool PRIVATE tracezl_core)
     tracezl_apply_warnings(test_container_and_pool)
@@ -260,7 +280,11 @@ if(TRACEZL_BUILD_TESTS)
     target_compile_definitions(fuzz_decompress_standalone PRIVATE TRACEZL_FUZZ_STANDALONE=1)
     target_link_libraries(fuzz_decompress_standalone PRIVATE tracezl_core)
     tracezl_apply_warnings(fuzz_decompress_standalone)
-    add_test(NAME fuzz_decompress_standalone COMMAND fuzz_decompress_standalone)
+    add_test(NAME fuzz_decompress_standalone COMMAND fuzz_decompress_standalone
+        "${CMAKE_CURRENT_SOURCE_DIR}/test/golden/sample_fast.tzl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test/golden/sample_default.tzl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test/golden/sample_max.tzl"
+    )
 
     if(TRACEZL_ENABLE_TRAINING)
         add_executable(test_gshare_integration test/test_gshare_integration.cpp)
@@ -270,14 +294,11 @@ if(TRACEZL_BUILD_TESTS)
     endif()
 endif()
 
-if(TRACEZL_BUILD_BENCHMARKS)
-    add_executable(ablation_bench bench/ablation_bench.cpp)
-    target_include_directories(ablation_bench PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/bench")
-    target_link_libraries(ablation_bench PRIVATE tracezl_core)
-    tracezl_apply_warnings(ablation_bench)
-endif()
-
 if(TRACEZL_BUILD_FUZZERS)
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        message(FATAL_ERROR "TRACEZL_BUILD_FUZZERS requires Clang")
+    endif()
+    target_compile_options(tracezl_core PRIVATE -fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=all)
     add_executable(fuzz_decompress test/fuzz_decompress.cpp)
     target_compile_options(fuzz_decompress PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all)
     target_link_options(fuzz_decompress PRIVATE -fsanitize=fuzzer,address,undefined)

@@ -13,12 +13,18 @@ namespace tracezl {
 //
 // This wrapper stores gshare configuration metadata alongside the OpenZL
 // serialized compressor blob. Runtime predictor state (PHT/GHR) is never
-// persisted — it is reconstructed deterministically from trace data within
+// persisted -- it is reconstructed deterministically from trace data within
 // each compressed frame.
 
 constexpr char kConfigMagic[4] = {'T', 'Z', 'L', '\0'};
 constexpr uint16_t kConfigVersion = 2;
 constexpr size_t kConfigHeaderSize = 12;
+
+// Fused model wrapper format:
+// [magic: 4 bytes "TZFM"] [version: uint8 == 1] [reserved: 3 zero bytes] [openzl_blob...]
+constexpr char kFusedModelMagic[4] = {'T', 'Z', 'F', 'M'};
+constexpr uint8_t kFusedModelVersion = 1;
+constexpr size_t kFusedModelHeaderSize = 8;
 
 // Flags byte
 constexpr uint8_t kGshareEnabledFlag = 0x01;
@@ -53,6 +59,15 @@ std::string wrapConfig(const std::string& openzlBlob, const GshareConfig& config
 // Unwrap a tracezl config file. Returns the OpenZL blob and gshare config.
 // Throws if the config is invalid or has unsupported version.
 std::string unwrapConfig(const std::string& wrappedConfig, GshareConfig& config);
+
+// Returns true if the buffer starts with the fused model magic ("TZFM").
+bool isFusedModel(const std::string& data);
+
+// Wrap a serialized fused OpenZL compressor blob with the TZFM header.
+std::string wrapFusedModel(const std::string& openzlBlob);
+
+// Validate and unwrap a TZFM fused model file, returning the serialized OpenZL blob.
+std::string unwrapFusedModel(const std::string& wrappedModel);
 
 // Create default gshare config
 inline GshareConfig defaultGshareConfig(uint8_t history_bits = 12) {

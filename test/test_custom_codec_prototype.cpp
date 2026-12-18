@@ -1,7 +1,7 @@
-#include <cassert>
 #include <cstring>
 #include <iostream>
 #include <memory>
+#include <stdexcept>
 #include <vector>
 
 #include "openzl/cpp/CCtx.hpp"
@@ -11,11 +11,11 @@
 #include "openzl/cpp/DCtx.hpp"
 #include "openzl/zl_compress.h"
 #include "openzl/zl_graph_api.h"
+#include "presets.h"
 
-// Minimal prototype: verify that a custom stateful encoder/decoder works with OpenZL.
-// This is a trivial XOR transform (XOR each byte with 0x42) to prove the mechanism.
+namespace {
 
-static constexpr uint8_t kXorKey = 0x42;
+constexpr uint8_t kXorKey = 0x42;
 
 class XorEncoder : public openzl::CustomEncoder {
 public:
@@ -30,8 +30,10 @@ public:
 
     void encode(openzl::EncoderState& state) const override {
         const auto& input = state.inputs()[0];
+        if (input.eltWidth() != 1) {
+            throw std::runtime_error("XorEncoder expects byte-width input");
+        }
         auto output = state.createOutput(0, input.numElts(), input.eltWidth());
-        assert(input.eltWidth() == 1);
         auto src = openzl::poly::span<const uint8_t>{reinterpret_cast<const uint8_t*>(input.ptr()),
                                                      input.numElts()};
         auto dst =
@@ -56,8 +58,10 @@ public:
 
     void decode(openzl::DecoderState& state) const override {
         const auto& input = state.singletonInputs()[0];
+        if (input.eltWidth() != 1) {
+            throw std::runtime_error("XorDecoder expects byte-width input");
+        }
         auto output = state.createOutput(0, input.numElts(), input.eltWidth());
-        assert(input.eltWidth() == 1);
         auto src = openzl::poly::span<const uint8_t>{reinterpret_cast<const uint8_t*>(input.ptr()),
                                                      input.numElts()};
         auto dst =
@@ -69,64 +73,64 @@ public:
     }
 };
 
-int main() {
-    std::cout << "=== Custom Codec Prototype Test ===" << std::endl;
+}  // namespace
 
-    // Create compressor and register custom encoder
+int main() {
+    std::cout << "=== Custom Codec Prototype Test ===\n";
+
     openzl::Compressor compressor;
     auto encoderNode =
         openzl::CustomEncoder::registerCustomEncoder(compressor, std::make_shared<XorEncoder>());
 
-    // Create a static graph: input -> XorEncoder -> ZSTD
     auto graph = ZL_Compressor_registerStaticGraph_fromNode1o(compressor.get(), encoderNode,
                                                               ZL_GRAPH_COMPRESS_GENERIC);
-    openzl::unwrap(ZL_Compressor_selectStartingGraphID(compressor.get(), graph),
-                   "selectStartingGraphID");
-    compressor.setParameter(openzl::CParam::FormatVersion, ZL_MAX_FORMAT_VERSION);
+    compressor.selectStartingGraph(graph);
+    compressor.setParameter(openzl::CParam::FormatVersion, tracezl::kTracezlOpenzlFormatVersion);
 
-    // Create test data
     std::vector<uint8_t> original(1000);
     for (size_t i = 0; i < original.size(); ++i) {
         original[i] = static_cast<uint8_t>(i % 256);
     }
 
-    // Compress
     openzl::CCtx cctx;
     cctx.refCompressor(compressor);
-    size_t compBound = ZL_compressBound(original.size());
+    const size_t compBound = ZL_compressBound(original.size());
     std::vector<char> compressed(compBound);
-    size_t compressedSize = openzl::unwrap(
+    const size_t compressedSize = cctx.unwrap(
         ZL_CCtx_compress(cctx.get(), compressed.data(), compressed.size(),
                          reinterpret_cast<const char*>(original.data()), original.size()),
         "compress");
     compressed.resize(compressedSize);
-    std::cout << "  Compressed " << original.size() << " bytes -> " << compressedSize << " bytes"
-              << std::endl;
+    std::cout << "  Compressed " << original.size() << " bytes -> " << compressedSize << " bytes\n";
 
-    // Decompress with custom decoder
     openzl::DCtx dctx;
     dctx.registerCustomDecoder(std::make_shared<XorDecoder>());
-    auto decompressed =
+    const auto decompressed =
         dctx.decompressSerial(openzl::poly::string_view(compressed.data(), compressed.size()));
-    std::cout << "  Decompressed to " << decompressed.size() << " bytes" << std::endl;
+    std::cout << "  Decompressed to " << decompressed.size() << " bytes\n";
 
-    // Verify round-trip
-    assert(decompressed.size() == original.size());
-    bool match = (memcmp(decompressed.data(), original.data(), original.size()) == 0);
-    std::cout << "  Round-trip: " << (match ? "PASS" : "FAIL") << std::endl;
+    if (decompressed.size() != original.size()) {
+        std::cerr << "  Size mismatch: expected " << original.size() << ", got "
+                  << decompressed.size() << "\n";
+        return 1;
+    }
+
+    const bool match = (std::memcmp(decompressed.data(), original.data(), original.size()) == 0);
+    std::cout << "  Round-trip: " << (match ? "PASS" : "FAIL") << "\n";
 
     if (!match) {
-        // Show first mismatch
         for (size_t i = 0; i < original.size(); ++i) {
-            if (static_cast<uint8_t>(decompressed[i]) != original[i]) {
-                std::cout << "  First mismatch at byte " << i << ": expected " << (int)original[i]
-                          << ", got " << (int)(uint8_t)decompressed[i] << std::endl;
+            const uint8_t actual = static_cast<uint8_t>(decompressed[i]);
+            if (actual != original[i]) {
+                std::cerr << "  First mismatch at byte " << i << ": expected "
+                          << static_cast<unsigned>(original[i]) << ", got "
+                          << static_cast<unsigned>(actual) << "\n";
                 break;
             }
         }
         return 1;
     }
 
-    std::cout << "Custom codec prototype: SUCCESS" << std::endl;
+    std::cout << "Custom codec prototype: SUCCESS\n";
     return 0;
 }

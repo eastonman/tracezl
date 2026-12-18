@@ -13,6 +13,7 @@
 #include "champsim_trace.h"
 #include "common.h"
 #include "container.h"
+#include "presets.h"
 
 namespace {
 
@@ -20,11 +21,11 @@ namespace {
 constexpr std::uint64_t kFuzzMaxTotalDecodedBytes = 256ull * 1024ull * 1024ull;
 constexpr std::uint32_t kFuzzMaxFrames = 4096;
 
-// A single thread-local decoder with the gshare decoder registered exactly once.
+// A single thread-local decoder with all custom decoders registered once.
 struct DecoderHolder {
     openzl::DCtx dctx;
 
-    DecoderHolder() { tracezl::registerGshareDecoder(dctx); }
+    DecoderHolder() { tracezl::registerAllDecoders(dctx); }
 };
 
 DecoderHolder& decoder() {
@@ -90,16 +91,21 @@ void runOne(const std::uint8_t* data, std::size_t size) {
             return;
         }
 
-        const char* src = frame.openzl_frame.empty()
-                              ? ""
-                              : reinterpret_cast<const char*>(frame.openzl_frame.data());
-        const std::string decoded_str =
-            dctx.decompressSerial(openzl::poly::string_view(src, frame.openzl_frame.size()));
-        if (decoded_str.size() != static_cast<std::size_t>(decoded_bytes)) {
+        const std::size_t expected = static_cast<std::size_t>(decoded_bytes);
+        std::vector<char> decoded_buf(expected);
+        char dummy = 0;
+        char* const dst = expected > 0 ? decoded_buf.data() : &dummy;
+        const void* const src = frame.openzl_frame.empty() ? nullptr : frame.openzl_frame.data();
+        const ZL_Report rep =
+            ZL_DCtx_decompress(dctx.get(), dst, expected, src, frame.openzl_frame.size());
+        if (ZL_isError(rep)) {
+            return;
+        }
+        if (ZL_RES_value(rep) != expected) {
             return;
         }
 
-        reader.updateStreamChecksum(decoded_str.data(), decoded_str.size());
+        reader.updateStreamChecksum(decoded_buf.data(), expected);
         total_decoded += decoded_bytes;
     }
 }
@@ -137,6 +143,7 @@ int main(int argc, char** argv) {
     static const std::uint8_t kEmpty[] = {0};
     static const std::uint8_t kZeros[64] = {};
     static const std::uint8_t kHeaderish[] = {
+        'T',  'Z',  'L',  '1',   // magic
         0x01, 0x00,              // version
         0x18, 0x00,              // header length
         0x01, 0x00,              // schema id

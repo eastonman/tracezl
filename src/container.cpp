@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <istream>
 #include <limits>
 #include <new>
@@ -9,8 +10,13 @@
 #include <stdexcept>
 #include <utility>
 
+#include "io_targets.h"
+
 namespace tracezl {
 namespace {
+
+static_assert(sizeof(std::streamoff) >= 8,
+              "64-bit std::streamoff is required for >4 GiB TZL1 containers");
 
 constexpr std::uint32_t kPrime32_1 = 0x9E3779B1u;
 constexpr std::uint32_t kPrime32_2 = 0x85EBCA77u;
@@ -128,15 +134,15 @@ public:
         const std::uint8_t* const end = p + len;
 
         if (len < static_cast<std::size_t>(16u - buffered_)) {
-            std::copy_n(p, len, buffer_ + buffered_);
+            std::copy_n(p, len, buffer_.data() + buffered_);
             buffered_ += len;
             return;
         }
 
         if (buffered_ != 0) {
             const std::size_t need = 16u - buffered_;
-            std::copy_n(p, need, buffer_ + buffered_);
-            processStripe(buffer_);
+            std::copy_n(p, need, buffer_.data() + buffered_);
+            processStripe(buffer_.data());
             p += need;
             buffered_ = 0;
         }
@@ -148,7 +154,7 @@ public:
 
         const std::size_t left = static_cast<std::size_t>(end - p);
         if (left != 0) {
-            std::copy_n(p, left, buffer_);
+            std::copy_n(p, left, buffer_.data());
             buffered_ = left;
         }
     }
@@ -163,7 +169,7 @@ public:
 
         h32 += static_cast<std::uint32_t>(total_len_);
 
-        const std::uint8_t* p = buffer_;
+        const std::uint8_t* p = buffer_.data();
         const std::uint8_t* const end = p + buffered_;
 
         while (static_cast<std::size_t>(end - p) >= 4u) {
@@ -194,14 +200,14 @@ private:
         v4_ = xxh32Round(v4_, readLE32(p + 12));
     }
 
-    std::uint32_t v1_;
-    std::uint32_t v2_;
-    std::uint32_t v3_;
-    std::uint32_t v4_;
-    std::uint32_t seed_;
-    std::uint64_t total_len_;
-    std::uint8_t buffer_[16] = {};
-    std::size_t buffered_;
+    std::uint32_t v1_{0};
+    std::uint32_t v2_{0};
+    std::uint32_t v3_{0};
+    std::uint32_t v4_{0};
+    std::uint32_t seed_{0};
+    std::uint64_t total_len_{0};
+    std::array<std::uint8_t, 16> buffer_{};
+    std::size_t buffered_{0};
 };
 
 void writeAll(std::ostream& out, const std::uint8_t* data, std::size_t len) {
@@ -215,10 +221,11 @@ void writeAll(std::ostream& out, const std::uint8_t* data, std::size_t len) {
     std::size_t offset = 0;
     while (offset < len) {
         const std::size_t chunk = std::min(len - offset, kIoChunkSize);
+        errno = 0;
         out.write(reinterpret_cast<const char*>(data + offset),
                   static_cast<std::streamsize>(chunk));
         if (!out) {
-            throw std::runtime_error("container stream write failed");
+            throwWriteFailure(errno, "container stream write failed");
         }
         offset += chunk;
     }
@@ -237,11 +244,11 @@ void readExact(std::istream& in, std::uint8_t* dst, std::size_t len) {
         const std::size_t chunk = std::min(len - offset, kIoChunkSize);
         in.read(reinterpret_cast<char*>(dst + offset), static_cast<std::streamsize>(chunk));
         const std::streamsize got = in.gcount();
-        if (got != static_cast<std::streamsize>(chunk)) {
-            throw std::runtime_error("truncated container stream");
-        }
         if (in.bad()) {
             throw std::runtime_error("container stream read failed");
+        }
+        if (got != static_cast<std::streamsize>(chunk)) {
+            throw std::runtime_error("truncated container stream");
         }
         offset += chunk;
     }
@@ -313,9 +320,7 @@ Xxh64::Xxh64(std::uint64_t seed) noexcept
       v2_(seed + kPrime64_2),
       v3_(seed),
       v4_(seed - kPrime64_1),
-      seed_(seed),
-      total_len_(0),
-      buffered_(0) {}
+      seed_(seed) {}
 
 void Xxh64::update(const void* data, std::size_t len) {
     if (len == 0) {
@@ -436,6 +441,7 @@ void ContainerWriter::writeHeader() {
     writeLE32(header.data() + 20, header_checksum);
 
     writeAll(out_, header.data(), header.size());
+    bytes_written_ = header.size();
     header_written_ = true;
 }
 
@@ -462,6 +468,9 @@ void ContainerWriter::writeDataFrame(std::uint32_t uncomp_instrs,
     }
     if (eos_written_) {
         throw std::runtime_error("TZL1 stream has already been finalized");
+    }
+    if (seek_index_written_) {
+        throw std::runtime_error("TZL1 data frames cannot be written after SEEK_INDEX");
     }
     if (compressed_size != 0 && compressed_bytes == nullptr) {
         throw std::runtime_error("compressed frame buffer is null");
@@ -521,6 +530,25 @@ void ContainerWriter::writeDataFrame(std::uint32_t uncomp_instrs,
         writeAll(out_, compressed_bytes, compressed_size);
     }
 
+    const std::uint64_t record_total_bytes = 16ull + compressed_size_u64;
+    if (seek_index_eligible_) {
+        const std::uint64_t next_payload_len =
+            8ull + static_cast<std::uint64_t>(seek_entries_.size() + 1) * 16ull + 4ull;
+        const std::uint64_t next_total_bytes = 8ull + next_payload_len;
+        const std::uint64_t max_payload_len = payloadCapFor(config_.max_frame_uncomp_bytes);
+        if (record_total_bytes <= std::numeric_limits<std::uint32_t>::max() &&
+            next_payload_len <= kMaxSkippableBytesPerFrame && next_payload_len <= max_payload_len &&
+            next_total_bytes <= std::numeric_limits<std::uint32_t>::max()) {
+            seek_entries_.push_back(SeekEntry{
+                bytes_written_, static_cast<std::uint32_t>(record_total_bytes), uncomp_instrs});
+        } else {
+            seek_index_eligible_ = false;
+            seek_entries_.clear();
+            seek_entries_.shrink_to_fit();
+        }
+    }
+    bytes_written_ += record_total_bytes;
+
     ++frames_written_;
     total_uncomp_instrs_written_ += static_cast<std::uint64_t>(uncomp_instrs);
 }
@@ -528,6 +556,57 @@ void ContainerWriter::writeDataFrame(std::uint32_t uncomp_instrs,
 void ContainerWriter::writeDataFrame(std::uint32_t uncomp_instrs,
                                      const std::vector<std::uint8_t>& compressed_bytes) {
     writeDataFrame(uncomp_instrs, compressed_bytes.data(), compressed_bytes.size());
+}
+
+void ContainerWriter::writeSeekIndex() {
+    if (!header_written_) {
+        throw std::runtime_error("TZL1 header must be written before SEEK_INDEX");
+    }
+    if (eos_written_) {
+        throw std::runtime_error("TZL1 stream has already been finalized");
+    }
+    if (seek_index_written_) {
+        throw std::runtime_error("TZL1 SEEK_INDEX has already been written");
+    }
+    if (!seek_index_eligible_ ||
+        seek_entries_.size() != static_cast<std::size_t>(frames_written_)) {
+        return;
+    }
+
+    const std::uint64_t payload_len =
+        8ull + static_cast<std::uint64_t>(seek_entries_.size()) * 16ull + 4ull;
+    const std::uint64_t total_record_bytes = 8ull + payload_len;
+    const std::uint64_t max_payload_len = payloadCapFor(config_.max_frame_uncomp_bytes);
+    if (payload_len > kMaxSkippableBytesPerFrame || payload_len > max_payload_len ||
+        total_record_bytes > std::numeric_limits<std::uint32_t>::max()) {
+        return;
+    }
+
+    std::vector<std::uint8_t> buf(static_cast<std::size_t>(total_record_bytes), 0);
+    buf[0] = kRecordSeekIndex;
+    buf[1] = 0;
+    writeLE16(buf.data() + 2, 0);
+    writeLE32(buf.data() + 4, static_cast<std::uint32_t>(payload_len));
+
+    writeLE32(buf.data() + 8, static_cast<std::uint32_t>(seek_entries_.size()));
+    writeLE32(buf.data() + 12, 0);
+
+    std::size_t pos = 16;
+    for (const SeekEntry& e : seek_entries_) {
+        writeLE64(buf.data() + pos, e.file_offset);
+        writeLE32(buf.data() + pos + 8, e.record_bytes);
+        writeLE32(buf.data() + pos + 12, e.uncomp_instrs);
+        pos += 16;
+    }
+
+    const std::uint32_t checksum =
+        xxh32(buf.data() + 8, static_cast<std::size_t>(payload_len - 4), 0);
+    writeLE32(buf.data() + pos, checksum);
+
+    writeAll(out_, buf.data(), buf.size());
+    bytes_written_ += total_record_bytes;
+    seek_index_total_bytes_ = static_cast<std::uint32_t>(total_record_bytes);
+    seek_index_written_ = true;
 }
 
 void ContainerWriter::writeEosTrailer() {
@@ -548,7 +627,7 @@ void ContainerWriter::writeEosTrailer() {
     writeLE32(trailer.data() + 4, frames_written_);
     writeLE64(trailer.data() + 8, total_uncomp_instrs_written_);
     writeLE64(trailer.data() + 16, stream_checksum);
-    writeLE32(trailer.data() + 24, 0);
+    writeLE32(trailer.data() + 24, seek_index_total_bytes_);
 
     const std::uint32_t trailer_checksum = xxh32(trailer.data(), 28, 0);
     writeLE32(trailer.data() + 28, trailer_checksum);
@@ -559,9 +638,10 @@ void ContainerWriter::writeEosTrailer() {
     trailer[35] = static_cast<std::uint8_t>('E');
 
     writeAll(out_, trailer.data(), trailer.size());
+    errno = 0;
     out_.flush();
     if (!out_) {
-        throw std::runtime_error("TZL1 stream flush failed");
+        throwWriteFailure(errno, "TZL1 stream flush failed");
     }
     eos_written_ = true;
 }
@@ -607,6 +687,7 @@ const StreamHeader& ContainerReader::readHeader() {
     trailer_total_uncomp_instrs_ = 0;
     trailer_stream_checksum_ = 0;
     trailer_seek_index_total_bytes_ = 0;
+    seen_seek_index_total_bytes_ = 0;
     eos_reached_ = false;
     header_read_ = true;
 
@@ -718,6 +799,10 @@ ReadStatus ContainerReader::readNextFrame(FrameData& out) {
             if ((header_.flags & kFlagStreamChecksum) == 0 && stream_checksum != 0) {
                 throw std::runtime_error("TZL1 EOS stream checksum must be zero when disabled");
             }
+            if (seek_index_total_bytes != seen_seek_index_total_bytes_) {
+                throw std::runtime_error(
+                    "TZL1 EOS seek_index_total_bytes does not match SEEK_INDEX record");
+            }
 
             trailer_total_frames_ = total_frames;
             trailer_total_uncomp_instrs_ = total_uncomp_instrs;
@@ -729,6 +814,9 @@ ReadStatus ContainerReader::readNextFrame(FrameData& out) {
         }
 
         if (record_type == kRecordDataFrame) {
+            if (seen_seek_index_total_bytes_ != 0) {
+                throw std::runtime_error("TZL1 DATA_FRAME encountered after SEEK_INDEX");
+            }
             if (record_flags != 0 || reserved != 0) {
                 throw std::runtime_error("TZL1 DATA_FRAME flags and reserved fields must be zero");
             }
@@ -818,12 +906,255 @@ ReadStatus ContainerReader::readNextFrame(FrameData& out) {
             }
             ++skippable_records;
             skippable_bytes += skip_len;
-            skipExact(in_, skip_len);
+
+            if (record_type == kRecordSeekIndex) {
+                if (seen_seek_index_total_bytes_ != 0) {
+                    throw std::runtime_error("duplicate TZL1 SEEK_INDEX record");
+                }
+                if (skip_len < 12ull ||
+                    skip_len + 8ull > std::numeric_limits<std::uint32_t>::max()) {
+                    throw std::runtime_error("invalid TZL1 SEEK_INDEX payload length");
+                }
+                std::vector<std::uint8_t> idx_payload(static_cast<std::size_t>(skip_len));
+                readExact(in_, idx_payload.data(), idx_payload.size());
+                const std::uint32_t entry_count = readLE32(idx_payload.data());
+                const std::uint32_t idx_reserved = readLE32(idx_payload.data() + 4);
+                if (idx_reserved != 0 || entry_count != frames_read_ ||
+                    8ull + static_cast<std::uint64_t>(entry_count) * 16ull + 4ull != skip_len) {
+                    throw std::runtime_error("corrupted TZL1 SEEK_INDEX layout");
+                }
+                const std::uint32_t stored_crc =
+                    readLE32(idx_payload.data() + static_cast<std::size_t>(skip_len - 4ull));
+                if (xxh32(idx_payload.data(), static_cast<std::size_t>(skip_len - 4ull), 0) !=
+                    stored_crc) {
+                    throw std::runtime_error("TZL1 SEEK_INDEX checksum mismatch");
+                }
+                std::uint64_t idx_instr_sum = 0;
+                std::size_t pos = 8;
+                for (std::uint32_t i = 0; i < entry_count; ++i) {
+                    const std::uint32_t rec_bytes = readLE32(idx_payload.data() + pos + 8);
+                    const std::uint32_t instrs = readLE32(idx_payload.data() + pos + 12);
+                    pos += 16;
+                    if (rec_bytes < 16u ||
+                        static_cast<std::uint64_t>(rec_bytes - 8u) > max_payload_len_) {
+                        throw std::runtime_error("invalid frame size in TZL1 SEEK_INDEX");
+                    }
+                    if (static_cast<std::uint64_t>(instrs) *
+                            static_cast<std::uint64_t>(header_.record_size) >
+                        header_.max_frame_uncomp_bytes) {
+                        throw std::runtime_error("invalid instruction count in TZL1 SEEK_INDEX");
+                    }
+                    idx_instr_sum += static_cast<std::uint64_t>(instrs);
+                }
+                if (idx_instr_sum != uncomp_instrs_sum_) {
+                    throw std::runtime_error("TZL1 SEEK_INDEX instruction count mismatch");
+                }
+                seen_seek_index_total_bytes_ = static_cast<std::uint32_t>(skip_len + 8ull);
+            } else {
+                skipExact(in_, skip_len);
+            }
             continue;
         }
 
         throw std::runtime_error("invalid TZL1 record type");
     }
+}
+
+void ContainerReader::readFrameAt(std::istream& in, const StreamHeader& header,
+                                  const SeekEntry& entry, std::uint32_t frame_index,
+                                  FrameData& out) {
+    const std::uint64_t max_payload_len = payloadCapFor(header.max_frame_uncomp_bytes);
+    if (entry.record_bytes < 16u) {
+        throw std::runtime_error("TZL1 seek entry record_bytes is too small");
+    }
+    const std::uint32_t expected_payload_len = entry.record_bytes - 8u;
+    if (static_cast<std::uint64_t>(expected_payload_len) > max_payload_len) {
+        throw std::runtime_error("TZL1 DATA_FRAME payload exceeds configured cap");
+    }
+    const std::uint64_t uncomp_bytes = static_cast<std::uint64_t>(entry.uncomp_instrs) *
+                                       static_cast<std::uint64_t>(header.record_size);
+    if (uncomp_bytes > header.max_frame_uncomp_bytes) {
+        throw std::runtime_error(
+            "TZL1 DATA_FRAME uncompressed size exceeds max_frame_uncomp_bytes");
+    }
+
+    in.seekg(static_cast<std::streamoff>(entry.file_offset), std::ios::beg);
+    if (!in) {
+        throw std::runtime_error("Failed seeking to TZL1 DATA_FRAME offset");
+    }
+
+    std::array<std::uint8_t, 16> raw_hdr{};
+    readExact(in, raw_hdr.data(), raw_hdr.size());
+
+    if (raw_hdr[0] != kRecordDataFrame || raw_hdr[1] != 0 || readLE16(raw_hdr.data() + 2) != 0) {
+        throw std::runtime_error("Corrupted TZL1 DATA_FRAME header at seek index offset");
+    }
+    const std::uint32_t payload_len = readLE32(raw_hdr.data() + 4);
+    if (payload_len != expected_payload_len) {
+        throw std::runtime_error("TZL1 DATA_FRAME payload length does not match SEEK_INDEX");
+    }
+    const std::uint32_t uncomp_instrs = readLE32(raw_hdr.data() + 8);
+    const std::uint32_t frame_checksum = readLE32(raw_hdr.data() + 12);
+    if (uncomp_instrs != entry.uncomp_instrs) {
+        throw std::runtime_error("TZL1 DATA_FRAME instruction count does not match SEEK_INDEX");
+    }
+    if ((header.flags & kFlagFrameChecksum) == 0 && frame_checksum != 0) {
+        throw std::runtime_error("TZL1 DATA_FRAME checksum must be zero when disabled");
+    }
+
+    const std::uint32_t compressed_len = payload_len - 8u;
+    std::vector<std::uint8_t> compressed;
+    try {
+        compressed.resize(static_cast<std::size_t>(compressed_len));
+    } catch (const std::bad_alloc&) {
+        throw std::runtime_error("failed to allocate TZL1 DATA_FRAME payload");
+    } catch (const std::length_error&) {
+        throw std::runtime_error("invalid TZL1 DATA_FRAME payload length");
+    }
+
+    if (compressed_len != 0) {
+        readExact(in, compressed.data(), compressed.size());
+    }
+
+    if ((header.flags & kFlagFrameChecksum) != 0) {
+        Xxh32State hasher(frame_index);
+        hasher.update(raw_hdr.data() + 8, 4);
+        if (compressed_len != 0) {
+            hasher.update(compressed.data(), compressed.size());
+        }
+        if (hasher.digest() != frame_checksum) {
+            throw std::runtime_error("TZL1 DATA_FRAME checksum mismatch during seek");
+        }
+    }
+
+    out.uncomp_instrs = uncomp_instrs;
+    out.frame_checksum = frame_checksum;
+    out.openzl_frame = std::move(compressed);
+}
+
+StreamInfo inspectContainer(std::istream& in) {
+    in.clear();
+    in.seekg(0, std::ios::end);
+    const std::streamoff end_pos = in.tellg();
+    if (!in || end_pos < 0) {
+        throw std::runtime_error("input stream is not seekable");
+    }
+    if (end_pos < static_cast<std::streamoff>(kMinHeaderLength + 36)) {
+        throw std::runtime_error("file is too small to be a valid TZL1 container");
+    }
+    const std::uint64_t file_size = static_cast<std::uint64_t>(end_pos);
+
+    in.seekg(0, std::ios::beg);
+    if (!in) {
+        throw std::runtime_error("failed seeking to start of TZL1 container");
+    }
+    ContainerReader reader(in);
+    StreamInfo info;
+    info.header = reader.readHeader();
+    info.file_size = file_size;
+
+    in.seekg(static_cast<std::streamoff>(file_size - 36ull), std::ios::beg);
+    if (!in) {
+        throw std::runtime_error("failed seeking to TZL1 EOS trailer");
+    }
+    std::array<std::uint8_t, 36> trailer{};
+    readExact(in, trailer.data(), trailer.size());
+
+    if (trailer[0] != kRecordEosTrailer || trailer[1] != 0 || readLE16(trailer.data() + 2) != 0) {
+        throw std::runtime_error("invalid TZL1 EOS trailer prefix");
+    }
+    if (trailer[32] != static_cast<std::uint8_t>('T') ||
+        trailer[33] != static_cast<std::uint8_t>('Z') ||
+        trailer[34] != static_cast<std::uint8_t>('L') ||
+        trailer[35] != static_cast<std::uint8_t>('E')) {
+        throw std::runtime_error("invalid TZL1 EOS trailer magic");
+    }
+    const std::uint32_t expected_crc = readLE32(trailer.data() + 28);
+    if (xxh32(trailer.data(), 28, 0) != expected_crc) {
+        throw std::runtime_error("TZL1 EOS trailer checksum mismatch");
+    }
+
+    info.total_frames = readLE32(trailer.data() + 4);
+    info.total_uncomp_instrs = readLE64(trailer.data() + 8);
+    info.stream_checksum = readLE64(trailer.data() + 16);
+    info.seek_index_total_bytes = readLE32(trailer.data() + 24);
+
+    if ((info.header.flags & kFlagStreamChecksum) == 0 && info.stream_checksum != 0) {
+        throw std::runtime_error("TZL1 EOS stream checksum must be zero when disabled");
+    }
+    if (info.total_frames == 0 && info.total_uncomp_instrs != 0) {
+        throw std::runtime_error("TZL1 EOS reports instructions with zero frames");
+    }
+
+    const std::uint64_t max_payload_len = payloadCapFor(info.header.max_frame_uncomp_bytes);
+
+    if (info.seek_index_total_bytes > 0) {
+        const std::uint64_t idx_bytes = static_cast<std::uint64_t>(info.seek_index_total_bytes);
+        if (idx_bytes < 20ull || (idx_bytes - 8ull) > kMaxSkippableBytesPerFrame ||
+            (idx_bytes - 8ull) > max_payload_len ||
+            idx_bytes + 36ull + kMinHeaderLength > file_size) {
+            throw std::runtime_error("invalid TZL1 SEEK_INDEX size in EOS trailer");
+        }
+        const std::uint64_t idx_offset = file_size - 36ull - idx_bytes;
+        in.seekg(static_cast<std::streamoff>(idx_offset), std::ios::beg);
+        if (!in) {
+            throw std::runtime_error("failed seeking to TZL1 SEEK_INDEX");
+        }
+        std::vector<std::uint8_t> buf(static_cast<std::size_t>(idx_bytes));
+        readExact(in, buf.data(), buf.size());
+
+        if (buf[0] != kRecordSeekIndex || buf[1] != 0 || readLE16(buf.data() + 2) != 0) {
+            throw std::runtime_error("invalid TZL1 SEEK_INDEX record header");
+        }
+        const std::uint32_t payload_len = readLE32(buf.data() + 4);
+        if (static_cast<std::uint64_t>(payload_len) + 8ull != idx_bytes || payload_len < 12u) {
+            throw std::runtime_error("TZL1 SEEK_INDEX payload length mismatch");
+        }
+        const std::uint32_t entry_count = readLE32(buf.data() + 8);
+        const std::uint32_t reserved = readLE32(buf.data() + 12);
+        if (reserved != 0 || entry_count != info.total_frames ||
+            8ull + static_cast<std::uint64_t>(entry_count) * 16ull + 4ull != payload_len) {
+            throw std::runtime_error("corrupted TZL1 SEEK_INDEX layout");
+        }
+        const std::uint32_t stored_crc =
+            readLE32(buf.data() + static_cast<std::size_t>(idx_bytes - 4ull));
+        if (xxh32(buf.data() + 8, static_cast<std::size_t>(payload_len - 4u), 0) != stored_crc) {
+            throw std::runtime_error("TZL1 SEEK_INDEX checksum mismatch");
+        }
+
+        info.seek_entries.reserve(entry_count);
+        std::uint64_t prev_end = kMinHeaderLength;
+        std::uint64_t instr_sum = 0;
+        std::size_t pos = 16;
+        for (std::uint32_t i = 0; i < entry_count; ++i) {
+            SeekEntry e;
+            e.file_offset = readLE64(buf.data() + pos);
+            e.record_bytes = readLE32(buf.data() + pos + 8);
+            e.uncomp_instrs = readLE32(buf.data() + pos + 12);
+            pos += 16;
+            if (e.file_offset < prev_end || e.record_bytes < 16u || e.file_offset > idx_offset ||
+                e.record_bytes > idx_offset - e.file_offset ||
+                static_cast<std::uint64_t>(e.record_bytes - 8u) > max_payload_len ||
+                static_cast<std::uint64_t>(e.uncomp_instrs) *
+                        static_cast<std::uint64_t>(info.header.record_size) >
+                    info.header.max_frame_uncomp_bytes) {
+                throw std::runtime_error("invalid frame bounds in TZL1 SEEK_INDEX");
+            }
+            prev_end = e.file_offset + e.record_bytes;
+            if (instr_sum > std::numeric_limits<std::uint64_t>::max() -
+                                static_cast<std::uint64_t>(e.uncomp_instrs)) {
+                throw std::runtime_error("TZL1 SEEK_INDEX instruction count overflow");
+            }
+            instr_sum += static_cast<std::uint64_t>(e.uncomp_instrs);
+            info.seek_entries.push_back(e);
+        }
+        if (instr_sum != info.total_uncomp_instrs) {
+            throw std::runtime_error("TZL1 SEEK_INDEX instruction count mismatch");
+        }
+        info.has_seek_index = true;
+    }
+
+    return info;
 }
 
 }  // namespace tracezl

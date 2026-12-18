@@ -18,7 +18,7 @@ void test_initial_prediction() {
     ASSERT_TRUE(pred.predict(0x400100));
 }
 
-// Update increments counter on taken — verify via transform behavior
+// Update increments counter on taken -- verify via transform behavior
 void test_update_taken_increments() {
     tracezl::GsharePredictor pred_taken(4);  // small PHT for isolation
     tracezl::GsharePredictor pred_nottaken(4);
