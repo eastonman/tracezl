@@ -1,0 +1,141 @@
+{
+  "meta": {
+    "version": "tracezl v1.0.0 · OpenZL 0.3.0 (fmt v27)",
+    "platform": "Linux x86-64"
+  },
+  "corpus_16m": [
+    {
+      "name": "ai_bark",
+      "tracezl_fast":    { "bytes": 13159,  "bpi": 0.402,  "comp_mibs": 295.1,  "decomp_mibs": 826.6  },
+      "tracezl_default": { "bytes": 8457,   "bpi": 0.258,  "comp_mibs": 440.7,  "decomp_mibs": 827.5  },
+      "tracezl_max":     { "bytes": 7854,   "bpi": 0.240,  "comp_mibs": 94.1,   "decomp_mibs": 847.3  },
+      "xz_6":            { "bytes": 39488,  "bpi": 1.205,  "comp_mibs": 6.5,    "decomp_mibs": 1157.6 },
+      "zstd_15":         { "bytes": 77371,  "bpi": 2.361,  "comp_mibs": 209.1,  "decomp_mibs": 1883.1 },
+      "zstd_3":          { "bytes": 103531, "bpi": 3.160,  "comp_mibs": 728.9,  "decomp_mibs": 2701.2 },
+      "lz4_1":           { "bytes": 774530, "bpi": 23.637, "comp_mibs": 1062.4, "decomp_mibs": 1322.1 }
+    },
+    {
+      "name": "specint_gcc",
+      "tracezl_fast":    { "bytes": 14411,  "bpi": 0.440,  "comp_mibs": 529.1,  "decomp_mibs": 760.4  },
+      "tracezl_default": { "bytes": 8814,   "bpi": 0.269,  "comp_mibs": 528.0,  "decomp_mibs": 853.6  },
+      "tracezl_max":     { "bytes": 8100,   "bpi": 0.247,  "comp_mibs": 61.6,   "decomp_mibs": 832.7  },
+      "xz_6":            { "bytes": 54820,  "bpi": 1.673,  "comp_mibs": 5.8,    "decomp_mibs": 1039.9 },
+      "zstd_15":         { "bytes": 108964, "bpi": 3.325,  "comp_mibs": 111.7,  "decomp_mibs": 2284.5 },
+      "zstd_3":          { "bytes": 124569, "bpi": 3.802,  "comp_mibs": 701.0,  "decomp_mibs": 2248.9 },
+      "lz4_1":           { "bytes": 460910, "bpi": 14.066, "comp_mibs": 1143.4, "decomp_mibs": 1589.8 }
+    },
+    {
+      "name": "graph_bfs",
+      "tracezl_fast":    { "bytes": 24955,  "bpi": 0.762,  "comp_mibs": 452.6,  "decomp_mibs": 786.5  },
+      "tracezl_default": { "bytes": 18774,  "bpi": 0.573,  "comp_mibs": 478.5,  "decomp_mibs": 808.5  },
+      "tracezl_max":     { "bytes": 16049,  "bpi": 0.490,  "comp_mibs": 33.5,   "decomp_mibs": 784.4  },
+      "xz_6":            { "bytes": 100968, "bpi": 3.081,  "comp_mibs": 5.0,    "decomp_mibs": 941.0  },
+      "zstd_15":         { "bytes": 185339, "bpi": 5.656,  "comp_mibs": 98.7,   "decomp_mibs": 1968.8 },
+      "zstd_3":          { "bytes": 239629, "bpi": 7.313,  "comp_mibs": 663.7,  "decomp_mibs": 2228.0 },
+      "lz4_1":           { "bytes": 614768, "bpi": 18.761, "comp_mibs": 1123.9, "decomp_mibs": 1528.6 }
+    },
+    {
+      "name": "specfp_bwaves",
+      "tracezl_fast":    { "bytes": 27354,  "bpi": 0.835,  "comp_mibs": 451.0,  "decomp_mibs": 789.0  },
+      "tracezl_default": { "bytes": 21346,  "bpi": 0.651,  "comp_mibs": 456.5,  "decomp_mibs": 814.3  },
+      "tracezl_max":     { "bytes": 19208,  "bpi": 0.586,  "comp_mibs": 41.6,   "decomp_mibs": 774.8  },
+      "xz_6":            { "bytes": 28484,  "bpi": 0.869,  "comp_mibs": 7.8,    "decomp_mibs": 1270.7 },
+      "zstd_15":         { "bytes": 50423,  "bpi": 1.539,  "comp_mibs": 118.3,  "decomp_mibs": 2472.3 },
+      "zstd_3":          { "bytes": 74319,  "bpi": 2.268,  "comp_mibs": 788.7,  "decomp_mibs": 2807.3 },
+      "lz4_1":           { "bytes": 595877, "bpi": 18.185, "comp_mibs": 1150.0, "decomp_mibs": 1581.7 }
+    },
+    {
+      "name": "cloud_arizona",
+      "tracezl_fast":    { "bytes": 40323,  "bpi": 1.231,  "comp_mibs": 438.6,  "decomp_mibs": 788.6  },
+      "tracezl_default": { "bytes": 30960,  "bpi": 0.945,  "comp_mibs": 422.0,  "decomp_mibs": 800.6  },
+      "tracezl_max":     { "bytes": 29169,  "bpi": 0.890,  "comp_mibs": 22.5,   "decomp_mibs": 735.7  },
+      "xz_6":            { "bytes": 49288,  "bpi": 1.504,  "comp_mibs": 6.9,    "decomp_mibs": 1200.1 },
+      "zstd_15":         { "bytes": 64620,  "bpi": 1.972,  "comp_mibs": 138.0,  "decomp_mibs": 2029.9 },
+      "zstd_3":          { "bytes": 95781,  "bpi": 2.923,  "comp_mibs": 723.6,  "decomp_mibs": 2566.5 },
+      "lz4_1":           { "bytes": 640967, "bpi": 19.561, "comp_mibs": 1074.3, "decomp_mibs": 1442.2 }
+    },
+    {
+      "name": "specint_bzip2",
+      "tracezl_fast":    { "bytes": 50265,  "bpi": 1.534,  "comp_mibs": 420.1,  "decomp_mibs": 793.6  },
+      "tracezl_default": { "bytes": 40089,  "bpi": 1.223,  "comp_mibs": 391.4,  "decomp_mibs": 795.0  },
+      "tracezl_max":     { "bytes": 37597,  "bpi": 1.147,  "comp_mibs": 11.7,   "decomp_mibs": 816.5  },
+      "xz_6":            { "bytes": 103912, "bpi": 3.171,  "comp_mibs": 6.5,    "decomp_mibs": 1011.6 },
+      "zstd_15":         { "bytes": 144293, "bpi": 4.403,  "comp_mibs": 104.3,  "decomp_mibs": 2356.5 },
+      "zstd_3":          { "bytes": 188302, "bpi": 5.747,  "comp_mibs": 685.3,  "decomp_mibs": 2594.2 },
+      "lz4_1":           { "bytes": 825541, "bpi": 25.194, "comp_mibs": 997.9,  "decomp_mibs": 1527.8 }
+    },
+    {
+      "name": "specint_mcf",
+      "tracezl_fast":    { "bytes": 101010, "bpi": 3.083,  "comp_mibs": 378.0,  "decomp_mibs": 748.9  },
+      "tracezl_default": { "bytes": 93465,  "bpi": 2.852,  "comp_mibs": 355.4,  "decomp_mibs": 822.5  },
+      "tracezl_max":     { "bytes": 84007,  "bpi": 2.564,  "comp_mibs": 9.0,    "decomp_mibs": 728.6  },
+      "xz_6":            { "bytes": 139216, "bpi": 4.249,  "comp_mibs": 6.6,    "decomp_mibs": 989.0  },
+      "zstd_15":         { "bytes": 153391, "bpi": 4.681,  "comp_mibs": 80.6,   "decomp_mibs": 2218.5 },
+      "zstd_3":          { "bytes": 228104, "bpi": 6.961,  "comp_mibs": 671.1,  "decomp_mibs": 2380.4 },
+      "lz4_1":           { "bytes": 892283, "bpi": 27.230, "comp_mibs": 959.3,  "decomp_mibs": 1449.8 }
+    }
+  ],
+  "full_dpc3_119g": [
+    {
+      "name": "619.lbm_s-3766B",
+      "xz_mib": 807.2,
+      "default_256m": { "mib": 9.49,   "decomp_mibs": 1369.5, "rss_mib": 286.7 },
+      "max":          { "frame_mib": 256, "mib": 5.65, "decomp_mibs": 1984.4, "rss_mib": 285.6 }
+    },
+    {
+      "name": "602.gcc_s-2226B",
+      "xz_mib": 831.8,
+      "default_256m": { "mib": 46.91,  "decomp_mibs": 1743.2, "rss_mib": 290.2 }
+    },
+    {
+      "name": "603.bwaves_s-1080B",
+      "xz_mib": 37.79,
+      "default_256m": { "mib": 25.28,  "decomp_mibs": 1586.0, "rss_mib": 285.4 },
+      "max":          { "frame_mib": 256, "mib": 9.84, "decomp_mibs": 2300.9, "rss_mib": 282.6 }
+    },
+    {
+      "name": "401.bzip2-7B",
+      "xz_mib": 630.15,
+      "default_256m": { "mib": 207.01, "decomp_mibs": 1752.2, "rss_mib": 301.1 },
+      "max":          { "frame_mib": 64, "mib": 175.91, "decomp_mibs": 1333.5, "rss_mib": 80.9 }
+    },
+    {
+      "name": "605.mcf_s-1644B",
+      "xz_mib": 1010.5,
+      "default_256m": { "mib": 384.35, "decomp_mibs": 1893.1, "rss_mib": 314.0 }
+    },
+    {
+      "name": "471.omnetpp-188B",
+      "xz_mib": 1000.6,
+      "default_256m": { "mib": 510.55, "decomp_mibs": 932.9,  "rss_mib": 296.6 }
+    }
+  ],
+  "framesize_scaling": {
+    "bwaves_default": [
+      { "frame_mib": 4,   "bpi": 0.731 },
+      { "frame_mib": 16,  "bpi": 0.368 },
+      { "frame_mib": 64,  "bpi": 0.195 },
+      { "frame_mib": 256, "bpi": 0.106 }
+    ],
+    "bwaves_max": [
+      { "frame_mib": 64,  "bpi": 0.126 },
+      { "frame_mib": 256, "bpi": 0.041 }
+    ],
+    "test_default": [
+      { "frame_mib": 4,   "bpi": 0.723 },
+      { "frame_mib": 16,  "bpi": 0.376 },
+      { "frame_mib": 64,  "bpi": 0.274 },
+      { "frame_mib": 128, "bpi": 0.249 },
+      { "frame_mib": 256, "bpi": 0.234 },
+      { "frame_mib": 512, "bpi": 0.220 }
+    ],
+    "test_max": [
+      { "frame_mib": 4,   "bpi": 0.601 },
+      { "frame_mib": 16,  "bpi": 0.243 },
+      { "frame_mib": 64,  "bpi": 0.139 },
+      { "frame_mib": 128, "bpi": 0.114 },
+      { "frame_mib": 256, "bpi": 0.100 },
+      { "frame_mib": 512, "bpi": 0.084 }
+    ]
+  }
+}

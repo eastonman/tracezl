@@ -69,3 +69,11 @@ tracezl verify trace.tzl && tracezl info trace.tzl
 ```
 
 `verify` checks all container, per-frame, seek-index, and stream checksums; `info` reports container version, schema, frame/instruction counts, compressed/uncompressed size, ratio, stream XXH64, and seek-index presence (add `-v` for the per-frame seek table). A trace that passes both can be used directly with the patched reader. Keep the original `.xz` files until a sweep has completed successfully with the `.tzl` replacements, so conversion is reversible.
+
+---
+
+## See Also
+
+- [Architecture](ARCHITECTURE.md) -- `!tracezl.fused` predictors, OpenZL ACE graph, and threading model
+- [TZL1 Container Specification](FORMAT.md) -- Binary layout, checksums, and compatibility promise
+- [Benchmarks](BENCHMARKS.md) -- Full 119 GiB DPC3 traces, 16 MiB corpus, and frame-size scaling

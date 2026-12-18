@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="448" viewBox="0 0 920 448" role="img" aria-label="tracezl vs xz -6 compression efficiency in bits per instruction across 7 workloads">
+  <title>tracezl vs xz -6 compression efficiency in bits per instruction across 7 workloads</title>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace; }
+  </style>
+  <rect x="0.5" y="0.5" width="919" height="447" rx="12" fill="#0d1117" stroke="#30363d"/>
+  <text x="32" y="38" class="sans" font-size="18" font-weight="700" fill="#e6edf3">Bits per Instruction: tracezl vs. xz -6 (Lower Is Better)</text>
+  <text x="32" y="59" class="sans" font-size="12.5" fill="#9ea7b3">7 representative 16 MiB traces · linear scale from 0 · sorted by size reduction over xz -6</text>
+  <circle cx="515" cy="34" r="5" fill="#0d1117" stroke="#a5b4fc" stroke-width="2.2"/>
+  <text x="526" y="38" class="sans" font-size="12" fill="#9ea7b3">tracezl max</text>
+  <circle cx="615" cy="34" r="5.2" fill="#58a6ff"/>
+  <text x="626" y="38" class="sans" font-size="12" fill="#9ea7b3">tracezl default (ACE)</text>
+  <circle cx="775" cy="34" r="5.2" fill="#f0883e"/>
+  <text x="786" y="38" class="sans" font-size="12" fill="#9ea7b3">xz -6</text>
+  <line x1="160.0" y1="82.0" x2="160.0" y2="366.0" stroke="#30363d" stroke-width="1.2"/>
+  <text x="160.0" y="386.0" text-anchor="middle" class="mono" font-size="11.5" fill="#8b949e">0.0</text>
+  <line x1="226.7" y1="82.0" x2="226.7" y2="366.0" stroke="#21262d" stroke-width="1.0"/>
+  <line x1="293.3" y1="82.0" x2="293.3" y2="366.0" stroke="#21262d" stroke-width="1.0"/>
+  <text x="293.3" y="386.0" text-anchor="middle" class="mono" font-size="11.5" fill="#8b949e">1.0</text>
+  <line x1="360.0" y1="82.0" x2="360.0" y2="366.0" stroke="#21262d" stroke-width="1.0"/>
+  <line x1="426.7" y1="82.0" x2="426.7" y2="366.0" stroke="#21262d" stroke-width="1.0"/>
+  <text x="426.7" y="386.0" text-anchor="middle" class="mono" font-size="11.5" fill="#8b949e">2.0</text>
+  <line x1="493.3" y1="82.0" x2="493.3" y2="366.0" stroke="#21262d" stroke-width="1.0"/>
+  <line x1="560.0" y1="82.0" x2="560.0" y2="366.0" stroke="#21262d" stroke-width="1.0"/>
+  <text x="560.0" y="386.0" text-anchor="middle" class="mono" font-size="11.5" fill="#8b949e">3.0</text>
+  <line x1="626.7" y1="82.0" x2="626.7" y2="366.0" stroke="#21262d" stroke-width="1.0"/>
+  <line x1="693.3" y1="82.0" x2="693.3" y2="366.0" stroke="#21262d" stroke-width="1.0"/>
+  <text x="693.3" y="386.0" text-anchor="middle" class="mono" font-size="11.5" fill="#8b949e">4.0</text>
+  <line x1="760.0" y1="82.0" x2="760.0" y2="366.0" stroke="#21262d" stroke-width="1.0"/>
+  <text x="460.0" y="405.0" text-anchor="middle" class="sans" font-size="12" fill="#9ea7b3">Compressed bits per 64-byte instruction (bpi)</text>
+  <text x="838" y="78.0" text-anchor="middle" class="sans" font-size="11.5" font-weight="600" fill="#8b949e">vs. xz -6</text>
+  <text x="146.0" y="112.0" text-anchor="end" class="mono" font-size="12.5" font-weight="600" fill="#e6edf3">specint_gcc</text>
+  <line x1="195.9" y1="108.0" x2="383.1" y2="108.0" stroke="#484f58" stroke-width="2.4" stroke-linecap="round"/>
+  <line x1="192.9" y1="108.0" x2="195.9" y2="108.0" stroke="#a5b4fc" stroke-width="1.6" stroke-dasharray="2,2"/>
+  <circle cx="383.1" cy="108.0" r="5.5" fill="#f0883e"/>
+  <circle cx="192.9" cy="108.0" r="4.6" fill="#0d1117" stroke="#a5b4fc" stroke-width="2.0"/>
+  <circle cx="195.9" cy="108.0" r="6.0" fill="#58a6ff"/>
+  <text x="205.9" y="99.0" text-anchor="start" class="mono" font-size="11" fill="#e6edf3">0.27</text>
+  <text x="393.1" y="112.0" text-anchor="start" class="mono" font-size="11" fill="#9ea7b3">1.67</text>
+  <rect x="800.0" y="97.0" width="76.0" height="22" rx="11" fill="#0f2e1f" stroke="#238636"/>
+  <text x="838.0" y="112.0" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#56d364">6.2x</text>
+  <rect x="24" y="130.0" width="872" height="36.0" rx="6" fill="#161b22" opacity="0.6"/>
+  <text x="146.0" y="152.0" text-anchor="end" class="mono" font-size="12.5" font-weight="600" fill="#e6edf3">graph_bfs</text>
+  <line x1="236.4" y1="148.0" x2="570.8" y2="148.0" stroke="#484f58" stroke-width="2.4" stroke-linecap="round"/>
+  <line x1="225.3" y1="148.0" x2="236.4" y2="148.0" stroke="#a5b4fc" stroke-width="1.6" stroke-dasharray="2,2"/>
+  <circle cx="570.8" cy="148.0" r="5.5" fill="#f0883e"/>
+  <circle cx="225.3" cy="148.0" r="4.6" fill="#0d1117" stroke="#a5b4fc" stroke-width="2.0"/>
+  <circle cx="236.4" cy="148.0" r="6.0" fill="#58a6ff"/>
+  <text x="246.4" y="139.0" text-anchor="start" class="mono" font-size="11" fill="#e6edf3">0.57</text>
+  <text x="580.8" y="152.0" text-anchor="start" class="mono" font-size="11" fill="#9ea7b3">3.08</text>
+  <rect x="800.0" y="137.0" width="76.0" height="22" rx="11" fill="#0f2e1f" stroke="#238636"/>
+  <text x="838.0" y="152.0" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#56d364">5.4x</text>
+  <text x="146.0" y="192.0" text-anchor="end" class="mono" font-size="12.5" font-weight="600" fill="#e6edf3">ai_bark</text>
+  <line x1="194.4" y1="188.0" x2="320.7" y2="188.0" stroke="#484f58" stroke-width="2.4" stroke-linecap="round"/>
+  <line x1="192.0" y1="188.0" x2="194.4" y2="188.0" stroke="#a5b4fc" stroke-width="1.6" stroke-dasharray="2,2"/>
+  <circle cx="320.7" cy="188.0" r="5.5" fill="#f0883e"/>
+  <circle cx="192.0" cy="188.0" r="4.6" fill="#0d1117" stroke="#a5b4fc" stroke-width="2.0"/>
+  <circle cx="194.4" cy="188.0" r="6.0" fill="#58a6ff"/>
+  <text x="204.4" y="179.0" text-anchor="start" class="mono" font-size="11" fill="#e6edf3">0.26</text>
+  <text x="330.7" y="192.0" text-anchor="start" class="mono" font-size="11" fill="#9ea7b3">1.21</text>
+  <rect x="800.0" y="177.0" width="76.0" height="22" rx="11" fill="#0f2e1f" stroke="#238636"/>
+  <text x="838.0" y="192.0" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#56d364">4.7x</text>
+  <rect x="24" y="210.0" width="872" height="36.0" rx="6" fill="#161b22" opacity="0.6"/>
+  <text x="146.0" y="232.0" text-anchor="end" class="mono" font-size="12.5" font-weight="600" fill="#e6edf3">specint_bzip2</text>
+  <line x1="323.1" y1="228.0" x2="582.8" y2="228.0" stroke="#484f58" stroke-width="2.4" stroke-linecap="round"/>
+  <line x1="312.9" y1="228.0" x2="323.1" y2="228.0" stroke="#a5b4fc" stroke-width="1.6" stroke-dasharray="2,2"/>
+  <circle cx="582.8" cy="228.0" r="5.5" fill="#f0883e"/>
+  <circle cx="312.9" cy="228.0" r="4.6" fill="#0d1117" stroke="#a5b4fc" stroke-width="2.0"/>
+  <circle cx="323.1" cy="228.0" r="6.0" fill="#58a6ff"/>
+  <text x="333.1" y="219.0" text-anchor="start" class="mono" font-size="11" fill="#e6edf3">1.22</text>
+  <text x="592.8" y="232.0" text-anchor="start" class="mono" font-size="11" fill="#9ea7b3">3.17</text>
+  <rect x="800.0" y="217.0" width="76.0" height="22" rx="11" fill="#0f2e1f" stroke="#238636"/>
+  <text x="838.0" y="232.0" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#56d364">2.6x</text>
+  <text x="146.0" y="272.0" text-anchor="end" class="mono" font-size="12.5" font-weight="600" fill="#e6edf3">cloud_arizona</text>
+  <line x1="286.0" y1="268.0" x2="360.5" y2="268.0" stroke="#484f58" stroke-width="2.4" stroke-linecap="round"/>
+  <line x1="278.7" y1="268.0" x2="286.0" y2="268.0" stroke="#a5b4fc" stroke-width="1.6" stroke-dasharray="2,2"/>
+  <circle cx="360.5" cy="268.0" r="5.5" fill="#f0883e"/>
+  <circle cx="278.7" cy="268.0" r="4.6" fill="#0d1117" stroke="#a5b4fc" stroke-width="2.0"/>
+  <circle cx="286.0" cy="268.0" r="6.0" fill="#58a6ff"/>
+  <text x="296.0" y="259.0" text-anchor="start" class="mono" font-size="11" fill="#e6edf3">0.94</text>
+  <text x="370.5" y="272.0" text-anchor="start" class="mono" font-size="11" fill="#9ea7b3">1.50</text>
+  <rect x="800.0" y="257.0" width="76.0" height="22" rx="11" fill="#0f2e1f" stroke="#238636"/>
+  <text x="838.0" y="272.0" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#56d364">1.6x</text>
+  <rect x="24" y="290.0" width="872" height="36.0" rx="6" fill="#161b22" opacity="0.6"/>
+  <text x="146.0" y="312.0" text-anchor="end" class="mono" font-size="12.5" font-weight="600" fill="#e6edf3">specint_mcf</text>
+  <line x1="540.3" y1="308.0" x2="726.5" y2="308.0" stroke="#484f58" stroke-width="2.4" stroke-linecap="round"/>
+  <line x1="501.9" y1="308.0" x2="540.3" y2="308.0" stroke="#a5b4fc" stroke-width="1.6" stroke-dasharray="2,2"/>
+  <circle cx="726.5" cy="308.0" r="5.5" fill="#f0883e"/>
+  <circle cx="501.9" cy="308.0" r="4.6" fill="#0d1117" stroke="#a5b4fc" stroke-width="2.0"/>
+  <circle cx="540.3" cy="308.0" r="6.0" fill="#58a6ff"/>
+  <text x="550.3" y="299.0" text-anchor="start" class="mono" font-size="11" fill="#e6edf3">2.85</text>
+  <text x="736.5" y="312.0" text-anchor="start" class="mono" font-size="11" fill="#9ea7b3">4.25</text>
+  <rect x="800.0" y="297.0" width="76.0" height="22" rx="11" fill="#0f2e1f" stroke="#238636"/>
+  <text x="838.0" y="312.0" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#56d364">1.5x</text>
+  <text x="146.0" y="352.0" text-anchor="end" class="mono" font-size="12.5" font-weight="600" fill="#e6edf3">specfp_bwaves</text>
+  <line x1="246.8" y1="348.0" x2="275.9" y2="348.0" stroke="#484f58" stroke-width="2.4" stroke-linecap="round"/>
+  <line x1="238.1" y1="348.0" x2="246.8" y2="348.0" stroke="#a5b4fc" stroke-width="1.6" stroke-dasharray="2,2"/>
+  <circle cx="275.9" cy="348.0" r="5.5" fill="#f0883e"/>
+  <circle cx="238.1" cy="348.0" r="4.6" fill="#0d1117" stroke="#a5b4fc" stroke-width="2.0"/>
+  <circle cx="246.8" cy="348.0" r="6.0" fill="#58a6ff"/>
+  <text x="228.1" y="339.0" text-anchor="end" class="mono" font-size="11" fill="#e6edf3">0.65</text>
+  <text x="285.9" y="352.0" text-anchor="start" class="mono" font-size="11" fill="#9ea7b3">0.87</text>
+  <rect x="800.0" y="337.0" width="76.0" height="22" rx="11" fill="#0f2e1f" stroke="#238636"/>
+  <text x="838.0" y="352.0" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#56d364">1.3x</text>
+  <text x="32" y="434" class="sans" font-size="11" fill="#8b949e">Measured 1T pinned core 0 (taskset -c 0) · 4 MiB TZL1 frames · tracezl v1.0.0 · OpenZL 0.3.0 (fmt v27)</text>
+</svg>

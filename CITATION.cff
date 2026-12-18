@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use tracezl in your research or benchmark workflow, please cite it as below."
+title: "tracezl: Microarchitecture-Aware ChampSim Trace Compression"
+version: "1.0.0"
+date-released: "2026-12-18"
+license: BSD-3-Clause
+repository-code: "https://github.com/eastonman/tracezl"
+authors:
+  - family-names: "Man"
+    given-names: "Easton"
+keywords:
+  - champsim
+  - cpu-simulation
+  - trace-compression
+  - openzl
+  - microarchitecture
