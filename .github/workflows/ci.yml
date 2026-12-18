@@ -44,10 +44,13 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      - name: Build default and runtime packages
+      - name: Build default, runtime, and static packages
         run: |
           nix build --locked -L .#default
           nix build --locked -L .#runtime
+          nix build --locked -L -o result-static .#static
+          file result-static/bin/tracezl | grep -q "statically linked"
+          ./test/smoke_test.sh ./result-static/bin/tracezl ./test/sample.trace
 
       - name: Run flake checks
         run: nix flake check --locked -L
@@ -67,7 +70,7 @@ jobs:
 
       - name: Configure and build (Release)
         run: |
-          cmake -G Ninja --preset release
+          cmake -G Ninja --preset release -DTRACEZL_WARNINGS_AS_ERRORS=ON
           cmake --build --preset release --parallel
 
       - name: Run unit tests
@@ -91,15 +94,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build clang libstdc++-13-dev git pkg-config ca-certificates
+            cmake ninja-build clang g++ git pkg-config ca-certificates
 
       - name: Configure and build (ASan + UBSan)
         env:
           CC: clang
           CXX: clang++
         run: |
-          cmake -G Ninja --preset asan-ubsan
+          cmake -G Ninja --preset asan-ubsan -DTRACEZL_WARNINGS_AS_ERRORS=ON
           cmake --build --preset asan-ubsan --parallel
 
-      - name: Run unit tests under ASan + UBSan
-        run: ctest --preset asan-ubsan
+      - name: Run unit tests and smoke test under ASan + UBSan
+        run: |
+          ctest --preset asan-ubsan
+          ./test/smoke_test.sh ./build/asan-ubsan/tracezl ./test/sample.trace
