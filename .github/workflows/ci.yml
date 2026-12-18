@@ -6,20 +6,41 @@ on:
   pull_request:
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  zizmor:
+    name: zizmor
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          advanced-security: false
+          annotations: true
+          persona: pedantic
+          strict-collection: true
+
   format-check:
     name: clang-format
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install clang-format
         run: |
@@ -32,35 +53,46 @@ jobs:
           find src test -type f \( -name '*.cpp' -o -name '*.h' -o -name '*.hpp' \) -print0 \
             | xargs -0 -r clang-format --style=file --dry-run --Werror
 
+      - name: Verify benchmark charts
+        run: python3 bench/plot.py --check
+
   nix-build-and-check:
     name: Nix build and flake check
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: cachix/install-nix-action@v30
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
       - name: Build default, runtime, and static packages
         run: |
-          nix build --locked -L .#default
-          nix build --locked -L .#runtime
-          nix build --locked -L -o result-static .#static
+          nix build --no-update-lock-file -L .#default
+          nix build --no-update-lock-file -L .#runtime
+          nix build --no-update-lock-file -L -o result-static .#static
           file result-static/bin/tracezl | grep -q "statically linked"
           ./test/smoke_test.sh ./result-static/bin/tracezl ./test/sample.trace
 
       - name: Run flake checks
-        run: nix flake check --locked -L
+        run: nix flake check --no-update-lock-file -L
 
   ubuntu-cmake-non-nix:
     name: Ubuntu CMake (non-Nix)
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install toolchain
         run: |
@@ -87,8 +119,12 @@ jobs:
     name: ASan + UBSan
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install toolchain
         run: |

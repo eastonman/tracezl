@@ -129,6 +129,22 @@ find_dependency(lz4)'
           touch "$out"
         '';
 
+        zizmorCheck = pkgs.runCommand "tracezl-zizmor-check" {
+          nativeBuildInputs = [ pkgs.zizmor ];
+        } ''
+          cd ${./.}
+          zizmor --offline --strict-collection --persona=pedantic .github
+          touch "$out"
+        '';
+
+        chartsCheck = pkgs.runCommand "tracezl-charts-check" {
+          nativeBuildInputs = [ pkgs.python3 ];
+        } ''
+          cd ${./.}
+          python3 bench/plot.py --check
+          touch "$out"
+        '';
+
         buildAndTest = pkgs.stdenv.mkDerivation {
           pname = "tracezl-check";
           version = "1.0.0";
@@ -165,6 +181,8 @@ find_dependency(lz4)'
 
         checks = {
           format = formatCheck;
+          zizmor = zizmorCheck;
+          charts = chartsCheck;
           build-and-test = buildAndTest;
         };
 
@@ -174,6 +192,7 @@ find_dependency(lz4)'
             pkgs.ninja
             pkgs.gcc
             pkgs.clang-tools
+            pkgs.zizmor
             pkgs.git
             pkgs.cli11
             pkgs.zstd
