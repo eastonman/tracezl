@@ -242,24 +242,32 @@ std::vector<std::uint8_t> decompressWith(openzl::DCtx& dctx,
 }
 
 void test_fused_edge_sizes() {
-    const std::size_t sizes[] = {0, 1, 2, 17, 4096};
-    auto compressor = tracezl::createCompressorForPreset(tracezl::CompressionPreset::kFast);
-    ASSERT_TRUE(compressor != nullptr);
+    const std::size_t sizes[] = {0, 1, 2, 3, 7, 17, 232, 4096};
+    const tracezl::CompressionPreset presets[] = {
+        tracezl::CompressionPreset::kFast,
+        tracezl::CompressionPreset::kDefault,
+        tracezl::CompressionPreset::kMax,
+    };
 
-    for (std::size_t n : sizes) {
-        std::vector<std::uint8_t> input(n * 64);
-        for (std::size_t i = 0; i < input.size(); ++i) {
-            input[i] = static_cast<std::uint8_t>((i * 131 + 17) & 0xFF);
-        }
+    for (auto preset : presets) {
+        auto compressor = tracezl::createCompressorForPreset(preset);
+        ASSERT_TRUE(compressor != nullptr);
 
-        auto compressed = compressWith(*compressor, input);
-        openzl::DCtx dctx;
-        tracezl::registerAllDecoders(dctx);
-        auto decompressed = decompressWith(dctx, compressed);
+        for (std::size_t n : sizes) {
+            std::vector<std::uint8_t> input(n * 64);
+            for (std::size_t i = 0; i < input.size(); ++i) {
+                input[i] = static_cast<std::uint8_t>((i * 131 + 17) & 0xFF);
+            }
 
-        ASSERT_EQ(decompressed.size(), input.size());
-        if (!input.empty()) {
-            ASSERT_TRUE(std::memcmp(decompressed.data(), input.data(), input.size()) == 0);
+            auto compressed = compressWith(*compressor, input);
+            openzl::DCtx dctx;
+            tracezl::registerAllDecoders(dctx);
+            auto decompressed = decompressWith(dctx, compressed);
+
+            ASSERT_EQ(decompressed.size(), input.size());
+            if (!input.empty()) {
+                ASSERT_TRUE(std::memcmp(decompressed.data(), input.data(), input.size()) == 0);
+            }
         }
     }
 }

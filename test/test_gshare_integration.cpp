@@ -640,6 +640,48 @@ void test_misaligned_trace_rejected() {
     }
 }
 
+// Fused ACE training must never emit a model that fails on arbitrary or prime frame sizes.
+void test_fused_trained_model_arbitrary_frame_sizes() {
+    std::string tmpDir = makeTempDir("fused_train_sizes");
+    TempDirCleanup cleanup{tmpDir};
+
+    const std::string trainPath = tmpDir + "/train_1000.trace";
+    const std::string modelPath = tmpDir + "/fused.model";
+    auto trainTrace = makeTraceWithBranches(1000, false);
+    {
+        std::ofstream f(trainPath, std::ios::binary);
+        f.write(trainTrace.data(), static_cast<std::streamsize>(trainTrace.size()));
+    }
+
+    train_fused_compressor({trainPath}, modelPath, 2, 2, 100.0);
+
+    // Compress and round-trip across frame sizes that hit 232-record tail frames (-s 16K)
+    // as well as single-record, prime-length, empty, and arbitrary-byte inputs.
+    for (std::size_t numInstrs : {std::size_t{0}, std::size_t{1}, std::size_t{7}, std::size_t{17},
+                                  std::size_t{232}, std::size_t{1000}}) {
+        const std::string inPath = tmpDir + "/in_" + std::to_string(numInstrs) + ".trace";
+        const std::string tzlPath = tmpDir + "/out_" + std::to_string(numInstrs) + ".tzl";
+        const std::string rawPath = tmpDir + "/restored_" + std::to_string(numInstrs) + ".trace";
+        auto input = (numInstrs == 17) ? makeRandomRecords(17, 0xCAFEBABEu)
+                                       : makeTraceWithBranches(numInstrs, false);
+        {
+            std::ofstream f(inPath, std::ios::binary);
+            if (!input.empty()) {
+                f.write(input.data(), static_cast<std::streamsize>(input.size()));
+            }
+        }
+
+        compress_trace(inPath, tzlPath, modelPath, 16u * 1024u, 2, true);
+        decompress_trace(tzlPath, rawPath, 1, true, 0);
+        auto restored = readAllFile(rawPath);
+        if (restored.size() != input.size() ||
+            (!input.empty() && std::memcmp(restored.data(), input.data(), input.size()) != 0)) {
+            throw std::runtime_error("Trained fused model failed round-trip for " +
+                                     std::to_string(numInstrs) + " instructions");
+        }
+    }
+}
+
 int main() {
     std::cout << "=== Gshare Integration Tests ===" << std::endl;
 
@@ -666,6 +708,7 @@ int main() {
     TEST(thread_count_determinism);
     TEST(truncation_detection_all_points);
     TEST(misaligned_trace_rejected);
+    TEST(fused_trained_model_arbitrary_frame_sizes);
 
     return testResult();
 }

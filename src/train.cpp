@@ -13,6 +13,7 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -123,6 +124,7 @@ SampledCorpus loadBoundedCorpus(const std::vector<std::string>& trace_paths,
         const std::size_t chunk_size =
             static_cast<std::size_t>((max_chunk / kTraceRecordSize) * kTraceRecordSize);
 
+        const std::size_t chunk_instrs = chunk_size / kTraceRecordSize;
         const std::size_t num_chunks = static_cast<std::size_t>(std::min<std::uint64_t>(
             kMaxTrainChunksPerTrace, std::max<std::uint64_t>(1, train_region_end / chunk_size)));
         for (std::size_t c = 0; c < num_chunks; ++c) {
@@ -134,7 +136,24 @@ SampledCorpus loadBoundedCorpus(const std::vector<std::string>& trace_paths,
                       static_cast<std::uint64_t>(num_chunks - 1);
                 off = (off / kTraceRecordSize) * kTraceRecordSize;
             }
-            corpus.train_buffers.push_back(readSlice(path, off, chunk_size));
+            // Vary chunk record counts across slices so coprime lengths prevent ACE from
+            // specializing fixed-width serial-to-struct transforms to a shared divisor.
+            const std::size_t slice_instrs = (num_chunks > 1 && chunk_instrs > num_chunks + 1)
+                                                 ? (chunk_instrs - c)
+                                                 : chunk_instrs;
+            corpus.train_buffers.push_back(readSlice(path, off, slice_instrs * kTraceRecordSize));
+        }
+
+        // For small traces that fit in a single training chunk, add a second slice with a
+        // coprime instruction count so ACE sees varied stream lengths during search.
+        if (num_chunks == 1 && chunk_instrs >= 4) {
+            std::size_t sub_instrs = chunk_instrs / 2;
+            while (sub_instrs > 1 && std::gcd(chunk_instrs, sub_instrs) != 1) {
+                --sub_instrs;
+            }
+            if (sub_instrs >= 1 && sub_instrs < chunk_instrs) {
+                corpus.train_buffers.push_back(readSlice(path, 0, sub_instrs * kTraceRecordSize));
+            }
         }
     }
     return corpus;
@@ -164,6 +183,115 @@ std::unique_ptr<openzl::Compressor> createFusedCompressorFromSerialized(
     }
     comp->setParameter(openzl::CParam::FormatVersion, tracezl::kTracezlOpenzlFormatVersion);
     return comp;
+}
+
+// Build small edge-case trace frames (empty, 1-record, prime-length, and arbitrary-byte)
+// used to reject ACE candidates whose transforms assume fixed stream-length divisibility
+// (such as convert_serial_to_struct with width > 1).
+std::vector<std::vector<char>> buildEdgeCaseProbes(
+    const std::vector<std::vector<char>>& val_buffers) {
+    std::vector<std::vector<char>> probes;
+
+    // 1. Empty frame (0 instructions).
+    probes.emplace_back();
+
+    // 2. Single non-branch, non-memory instruction (branch/store/load streams empty).
+    {
+        trace_instr_format_t rec{};
+        rec.ip = 0x401000ULL;
+        std::vector<char> buf(kTraceRecordSize);
+        std::memcpy(buf.data(), &rec, kTraceRecordSize);
+        probes.push_back(std::move(buf));
+    }
+
+    // 3. Single branch + store + load instruction (every emitted stream has length 1).
+    {
+        trace_instr_format_t rec{};
+        rec.ip = 0x401004ULL;
+        rec.is_branch = 1;
+        rec.branch_taken = 1;
+        rec.destination_registers[0] = 6;
+        rec.source_registers[0] = 6;
+        rec.destination_memory[0] = 0x7fffffffe000ULL;
+        rec.source_memory[0] = 0x7fffffffe008ULL;
+        std::vector<char> buf(kTraceRecordSize);
+        std::memcpy(buf.data(), &rec, kTraceRecordSize);
+        probes.push_back(std::move(buf));
+    }
+
+    // 4. Prime-length mixed trace (7 instructions).
+    {
+        std::vector<char> buf(7 * kTraceRecordSize, '\0');
+        for (std::size_t i = 0; i < 7; ++i) {
+            trace_instr_format_t rec{};
+            rec.ip = 0x402000ULL + (i % 3) * 4;
+            rec.is_branch = (i % 2 == 0) ? 1 : 0;
+            rec.branch_taken = (i % 3 == 0) ? 1 : 0;
+            rec.destination_registers[0] = static_cast<std::uint8_t>((i + 1) & 0x1F);
+            rec.source_registers[0] = static_cast<std::uint8_t>((i + 3) & 0x1F);
+            if (i % 2 == 0) {
+                rec.destination_memory[0] = 0x7fff0000ULL + i * 8;
+            }
+            if (i != 5) {
+                rec.source_memory[0] = 0x7ffe0000ULL + i * 16;
+            }
+            std::memcpy(buf.data() + i * kTraceRecordSize, &rec, kTraceRecordSize);
+        }
+        probes.push_back(std::move(buf));
+    }
+
+    // 5. Prime-length arbitrary-byte trace (17 instructions).
+    {
+        std::vector<char> buf(17 * kTraceRecordSize);
+        std::uint32_t state = 0x9e3779b9u;
+        for (char& ch : buf) {
+            state = state * 1664525u + 1013904223u;
+            ch = static_cast<char>((state >> 16) & 0xFFu);
+        }
+        probes.push_back(std::move(buf));
+    }
+
+    // 6. Prime-length real-data prefixes from validation data when available.
+    if (!val_buffers.empty()) {
+        const auto& val0 = val_buffers[0];
+        for (std::size_t instrs : {std::size_t{3}, std::size_t{13}, std::size_t{23}}) {
+            const std::size_t bytes = instrs * kTraceRecordSize;
+            if (val0.size() >= bytes) {
+                probes.emplace_back(val0.begin(),
+                                    val0.begin() + static_cast<std::ptrdiff_t>(bytes));
+            }
+        }
+    }
+
+    return probes;
+}
+
+bool verifyEdgeCaseProbes(openzl::CCtx& cctx, openzl::DCtx& dctx,
+                          const std::vector<std::vector<char>>& probes) {
+    std::size_t max_bytes = 1;
+    for (const auto& p : probes) {
+        max_bytes = std::max(max_bytes, p.size());
+    }
+    const std::size_t comp_bound = ZL_compressBound(max_bytes);
+    std::vector<char> comp_buf(comp_bound);
+    std::vector<char> decomp_buf(max_bytes);
+
+    for (const auto& probe : probes) {
+        const char* src = probe.empty() ? "" : probe.data();
+        ZL_Report cr = ZL_CCtx_compress(cctx.get(), comp_buf.data(), comp_bound, src, probe.size());
+        const std::size_t csize = cctx.unwrap(cr, "edge probe compress");
+
+        ZL_Report dr =
+            ZL_DCtx_decompress(dctx.get(), decomp_buf.data(), probe.size(), comp_buf.data(), csize);
+        const std::size_t dsize = dctx.unwrap(dr, "edge probe decompress");
+        if (dsize != probe.size()) {
+            return false;
+        }
+        if (!probe.empty() && std::memcmp(decomp_buf.data(), probe.data(), probe.size()) != 0) {
+            return false;
+        }
+    }
+    return true;
 }
 
 void writeModelAtomically(const std::string& path, const std::string& content) {
@@ -236,6 +364,7 @@ void train_fused_compressor(const std::vector<std::string>& trace_paths,
     std::vector<char> comp_buf(comp_bound);
     std::vector<char> decomp_buf(max_val_slice, '\0');  // pre-touch pages before timing
     const double eval_mib = static_cast<double>(total_val_bytes) / (1024.0 * 1024.0);
+    const auto edge_probes = buildEdgeCaseProbes(corpus.val_buffers);
 
     std::string best_qualifying_blob;
     std::size_t best_qualifying_size = std::numeric_limits<std::size_t>::max();
@@ -255,6 +384,7 @@ void train_fused_compressor(const std::vector<std::string>& trace_paths,
             openzl::CCtx cctx;
             cctx.refCompressor(*comp);
             cctx.setParameter(openzl::CParam::FormatVersion, tracezl::kTracezlOpenzlFormatVersion);
+            cctx.setParameter(openzl::CParam::StickyParameters, 1);
 
             std::vector<std::vector<char>> compressed_slices;
             compressed_slices.reserve(corpus.val_buffers.size());
@@ -283,6 +413,10 @@ void train_fused_compressor(const std::vector<std::string>& trace_paths,
             }
             if (!verified) {
                 last_error = "round-trip mismatch";
+                continue;
+            }
+            if (!verifyEdgeCaseProbes(cctx, dctx, edge_probes)) {
+                last_error = "edge-case probe round-trip mismatch";
                 continue;
             }
 
@@ -353,6 +487,7 @@ void train_compressor(const std::string& trace_path, const std::string& config_p
 
     SampledCorpus corpus = loadBoundedCorpus({trace_path}, kLegacyMaxValBytes);
     const std::vector<char>& evalData = corpus.val_buffers[0];
+    const auto edge_probes = buildEdgeCaseProbes(corpus.val_buffers);
 
     const std::vector<std::size_t> candidates =
         gshare_enabled ? std::vector<std::size_t>{10, 12, 14} : std::vector<std::size_t>{12};
@@ -410,6 +545,7 @@ void train_compressor(const std::string& trace_path, const std::string& config_p
                     cctx.refCompressor(*testCompressor);
                     cctx.setParameter(openzl::CParam::FormatVersion,
                                       tracezl::kTracezlOpenzlFormatVersion);
+                    cctx.setParameter(openzl::CParam::StickyParameters, 1);
                     const std::size_t compSize = cctx.unwrap(
                         ZL_CCtx_compress(cctx.get(), compressed.data(), compressed.size(),
                                          evalData.data(), evalData.size()),
@@ -422,6 +558,10 @@ void train_compressor(const std::string& trace_path, const std::string& config_p
                     if (decompSize != evalData.size() ||
                         std::memcmp(decompressed.data(), evalData.data(), evalData.size()) != 0) {
                         lastError = "legacy candidate round-trip mismatch";
+                        continue;
+                    }
+                    if (!verifyEdgeCaseProbes(cctx, dctx, edge_probes)) {
+                        lastError = "legacy candidate edge-case probe mismatch";
                         continue;
                     }
 
